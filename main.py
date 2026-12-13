@@ -153,6 +153,8 @@ STR = {
         "title_split": "Split a track into stems",
         "sub_split": "Extract vocals, drums, bass, guitar, piano and more from any audio file.\n"
                      "The stems are saved next to the original track.",
+        "sub_split_folder": "Extract vocals, drums, bass, guitar, piano and more from any audio file.\n"
+                            "The stems are saved in the chosen folder: {path}.",
         "drop_idle": "Drop an audio file here or click to browse",
         "drop_formats": "MP3 · WAV · FLAC · OGG · M4A · AAC",
         "drop_release": "Release to load the file",
@@ -217,6 +219,8 @@ STR = {
         "title_split": "Разделение трека на инструменты",
         "sub_split": "Выделите вокал, ударные, бас, гитару, клавишные и другое из любого аудиофайла.\n"
                      "Готовые дорожки сохранятся рядом с исходным треком.",
+        "sub_split_folder": "Выделите вокал, ударные, бас, гитару, клавишные и другое из любого аудиофайла.\n"
+                            "Готовые дорожки сохранятся в выбранную папку: {path}.",
         "drop_idle": "Перетащите аудиофайл сюда или нажмите для выбора",
         "drop_formats": "MP3 · WAV · FLAC · OGG · M4A · AAC",
         "drop_release": "Отпустите, чтобы загрузить файл",
@@ -338,7 +342,41 @@ STEM_COLORS = {"vocals": "#b88cf0", "no_vocals": "#8fa8e0", "guitar": "#e07aa8",
                "other": "#9a7be0", "bass": "#6a9be6", "drums": "#4fc3b3"}
 
 
+AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".wma", ".opus", ".aiff"}
+
 OUT_ROOT = None        # Path of the chosen output folder, None = next to the track
+
+
+def target_ext_for(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext == ".mp4":
+        return ".mp3"
+    return ext if ext in AUDIO_EXTS else ".mp3"
+
+
+
+def _convert_stem(src_wav: Path, dst_path: Path):
+    ext = dst_path.suffix.lower()
+    if ext == ".wav":
+        shutil.move(str(src_wav), str(dst_path))
+        return
+
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src_wav)]
+    if ext == ".mp3":
+        cmd += ["-codec:a", "libmp3lame", "-b:a", "320k"]
+    elif ext in (".m4a", ".aac"):
+        cmd += ["-codec:a", "aac", "-b:a", "256k"]
+    elif ext == ".ogg":
+        cmd += ["-codec:a", "libvorbis", "-q:a", "7"]
+    elif ext == ".opus":
+        cmd += ["-codec:a", "libopus", "-b:a", "192k"]
+    elif ext == ".flac":
+        cmd += ["-codec:a", "flac"]
+    cmd.append(str(dst_path))
+
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or f"ffmpeg failed converting to {ext}")
 
 
 def out_root(path: Path) -> Path:
@@ -351,8 +389,16 @@ def out_dir_for(path: Path, mode: str) -> Path:
 
 def cached_stems(path: Path, mode: str):
     d = out_dir_for(path, mode)
-    files = [d / f"{s}.wav" for s in MODES[mode]["stems"]]
-    return files if all(f.exists() for f in files) else None
+    ext = target_ext_for(path)
+    files = [d / f"{s}{ext}" for s in MODES[mode]["stems"]]
+    if all(f.exists() for f in files):
+        return files
+    for fallback_ext in (".mp3", ".wav"):
+        if fallback_ext != ext:
+            fb_files = [d / f"{s}{fallback_ext}" for s in MODES[mode]["stems"]]
+            if all(f.exists() for f in fb_files):
+                return fb_files
+    return None
 
 
 # =============================================================================
@@ -985,17 +1031,22 @@ class SplitWorker(QObject):
                 self._demucs(tmp)
                 self._emit(0.975, "save")
                 wanted = set(MODES[self.mode]["stems"])
-                found = {w.stem: w for w in tmp.rglob("*.wav") if w.stem in wanted}
+                found = {
+                    w.stem: w
+                    for w in tmp.rglob("*")
+                    if w.is_file() and w.stem in wanted and w.suffix.lower() in AUDIO_EXTS
+                }
                 if not found:
                     raise RuntimeError(tr("err_nowav"))
                 out_dir.mkdir(parents=True, exist_ok=True)
+                ext = target_ext_for(self.path)
                 files = []
                 for name in MODES[self.mode]["stems"]:
                     if name in found:
-                        dest = out_dir / f"{name}.wav"
+                        dest = out_dir / f"{name}{ext}"
                         if dest.exists():
                             dest.unlink()
-                        shutil.move(str(found[name]), str(dest))
+                        _convert_stem(found[name], dest)
                         files.append(dest)
                 shutil.rmtree(tmp, ignore_errors=True)
             self._emit(0.985, "load")
@@ -1849,6 +1900,10 @@ class UploadView(QWidget, Tr):
         self.refresh()
 
     def refresh(self):
+        if self.v.cfg.get("out_mode") == "custom" and self.v.cfg.get("out_folder"):
+            self.sub.setText(tr("sub_split_folder", path=self.v.cfg["out_folder"]))
+        else:
+            self.sub.setText(tr("sub_split"))
         items = [(k, tr(f"mode_{k}")) for k in MODES]
         self.mode.set_items(items, self.v.cfg["mode"])
         has = self.path is not None
@@ -3084,6 +3139,9 @@ class MainWindow(QWidget):
         if val == "custom" and not self.cfg.get("out_folder"):
             if not self.choose_out_folder():
                 self.cfg["out_mode"] = "track"
+        self.apply_out_root()
+        self.settings.refresh()
+        self.split.upload.refresh()
         self.apply_out_root()
         self.settings.refresh()
         self.split.upload.refresh()
