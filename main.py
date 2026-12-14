@@ -1288,11 +1288,14 @@ class SplitWorker(QObject):
         sys.stdout = sys.stderr = sink
         try:
             try:
+                import torch
+                torch.backends.cudnn.enabled = False
                 import demucs.separate as ds
             except ImportError:
                 raise RuntimeError(tr("err_demucs"))
             try:
                 ds.main(args)
+
             except SystemExit as e:
                 if e.code not in (0, None):
                     raise RuntimeError("\n".join(tail) or f"demucs exit code {e.code}")
