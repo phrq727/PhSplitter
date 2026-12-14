@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QAbstractButton, QScrollAr
                                QMessageBox, QColorDialog, QGraphicsDropShadowEffect, QSystemTrayIcon)
 
 APP_NAME = "PhSplitter"
-APP_VER = "1.1"
+APP_VER = "1.2"
 FONT = "Segoe UI"
 DEFAULT_ACCENT = "#8469b8"
 ACCENT_PRESETS = ["#8469b8", "#9a80c8", "#6f64b4", "#a2709f", "#6d86b8", "#5fa39a"]
@@ -161,6 +161,16 @@ STR = {
         "drop_release": "Release to load the file",
         "drop_change": "Click to choose another file",
         "mode_label": "Mode",
+        "stems_label": "Stems", "quality_label": "Quality",
+        "stems_6": "6 stems", "stems_4": "4 stems", "stems_2": "Vocals / Instrumental",
+        "stems_d_6": "Vocals, drums, bass, guitar, piano, other",
+        "stems_d_4": "Vocals, drums, bass, other (guitar and keys stay inside \"other\")",
+        "stems_d_2": "Vocals and instrumental (karaoke)",
+        "q_std": "Standard", "q_hq": "High", "q_max": "Maximum",
+        "q_d_std": "Standard: one pass, fastest",
+        "q_d_hq": "High: {s} shifts, overlap {o}{ft} — slow",
+        "q_d_max": "Maximum: {s} shifts, overlap {o}{ft} — very slow",
+        "q_ft": ", fine-tuned model",
         "mode_htdemucs_6s": "6 stems — vocals, drums, bass, guitar, piano, other",
         "mode_htdemucs": "4 stems — vocals, drums, bass, other (faster)",
         "mode_htdemucs_ft": "4 stems, fine-tuned — best quality, slower",
@@ -229,7 +239,7 @@ STR = {
         "pick_title": "Choose an audio file", "pick_audio": "Audio files", "pick_all": "All files",
         "pick_accent": "Accent colour",
         "stem_vocals": "Vocals", "stem_drums": "Drums", "stem_bass": "Bass", "stem_guitar": "Guitar",
-        "stem_piano": "Piano / Keys", "stem_other": "Other", "stem_no_vocals": "Instrumental",
+        "stem_piano": "Key", "stem_other": "Other", "stem_no_vocals": "Instrumental",
     },
     "ru": {
         "nav_split": "Разделение", "nav_mixer": "Микшер", "nav_settings": "Настройки",
@@ -244,6 +254,16 @@ STR = {
         "drop_release": "Отпустите, чтобы загрузить файл",
         "drop_change": "Нажмите, чтобы выбрать другой файл",
         "mode_label": "Режим",
+        "stems_label": "Дорожки", "quality_label": "Качество",
+        "stems_6": "6 дорожек", "stems_4": "4 дорожки", "stems_2": "Вокал / Минус",
+        "stems_d_6": "Вокал, ударные, бас, гитара, клавишные, прочее",
+        "stems_d_4": "Вокал, ударные, бас, прочее (гитара и клавишные остаются в «прочем»)",
+        "stems_d_2": "Вокал и минус (караоке)",
+        "q_std": "Стандарт", "q_hq": "Высокое", "q_max": "Максимум",
+        "q_d_std": "Стандарт: один проход, быстрее всего",
+        "q_d_hq": "Высокое: сдвигов {s}, перекрытие {o}{ft} — долго",
+        "q_d_max": "Максимум: сдвигов {s}, перекрытие {o}{ft} — очень долго",
+        "q_ft": ", точная модель",
         "mode_htdemucs_6s": "6 дорожек — вокал, ударные, бас, гитара, клавишные, прочее",
         "mode_htdemucs": "4 дорожки — вокал, ударные, бас, прочее (быстрее)",
         "mode_htdemucs_ft": "4 дорожки, точная модель — лучшее качество, медленнее",
@@ -312,7 +332,7 @@ STR = {
         "pick_title": "Выберите аудиофайл", "pick_audio": "Аудиофайлы", "pick_all": "Все файлы",
         "pick_accent": "Цвет акцента",
         "stem_vocals": "Вокал", "stem_drums": "Ударные", "stem_bass": "Бас", "stem_guitar": "Гитара",
-        "stem_piano": "Клавишные / Пианино", "stem_other": "Прочее",
+        "stem_piano": "Клавишные", "stem_other": "Прочее",
         "stem_no_vocals": "Минус (инструментал)",
     },
 }
@@ -382,7 +402,28 @@ MODES = {
                          stems=["vocals", "drums", "bass", "other"]),
     "vocals": dict(model="htdemucs", suffix="_karaoke", two="vocals",
                    stems=["vocals", "no_vocals"]),
+    "vocals_hq": dict(model="htdemucs_ft", suffix="_karaoke_hq", two="vocals", shifts=2, overlap=0.5, hires=True,
+                      stems=["vocals", "no_vocals"]),
+    "vocals_max": dict(model="htdemucs_ft", suffix="_karaoke_max", two="vocals", shifts=5, overlap=0.6, hires=True,
+                       stems=["vocals", "no_vocals"]),
+    "htdemucs_6s_hq": dict(model="htdemucs_6s", suffix="_6s_hq", two=None, shifts=2, overlap=0.5, hires=True,
+                           stems=["vocals", "drums", "bass", "guitar", "piano", "other"]),
+    "htdemucs_6s_max": dict(model="htdemucs_6s", suffix="_6s_max", two=None, shifts=5, overlap=0.6, hires=True,
+                            stems=["vocals", "drums", "bass", "guitar", "piano", "other"]),
 }
+
+# the two selectors on the Split page: (number of stems, quality) -> concrete mode above
+MODE_MAP = {("6", "std"): "htdemucs_6s", ("6", "hq"): "htdemucs_6s_hq", ("6", "max"): "htdemucs_6s_max",
+            ("4", "std"): "htdemucs", ("4", "hq"): "htdemucs_hq", ("4", "max"): "htdemucs_max",
+            ("2", "std"): "vocals", ("2", "hq"): "vocals_hq", ("2", "max"): "vocals_max"}
+MODE_PARTS = {v: k for k, v in MODE_MAP.items()}
+
+
+def norm_mode(key):
+    """Old / unknown saved modes -> something the two selectors can show."""
+    if key == "htdemucs_ft":            # the old single "fine-tuned" mode ~ today's 4 stems / High
+        return "htdemucs_hq"
+    return key if key in MODE_PARTS else "htdemucs_6s"
 STEM_ORDER = ["vocals", "no_vocals", "guitar", "piano", "other", "bass", "drums"]
 STEM_COLORS = {"vocals": "#b88cf0", "no_vocals": "#8fa8e0", "guitar": "#e07aa8", "piano": "#7f86e8",
                "other": "#9a7be0", "bass": "#6a9be6", "drums": "#4fc3b3"}
@@ -2022,14 +2063,23 @@ class UploadView(QWidget, Tr):
 
         row = QHBoxLayout()
         row.setSpacing(12)
-        self.mode_lab = self.T(mk_label("", 10, COL_SUB), "mode_label")
+        self.mode_lab = self.T(mk_label("", 10, COL_SUB), "stems_label")
         row.addWidget(self.mode_lab)
-        self.mode = Select(v, [], v.cfg["mode"], width=430)
-        self.mode.changed.connect(self._mode_changed)
+        self.mode = Select(v, [], "6", width=200)
+        self.mode.changed.connect(self._stems_changed)
         row.addWidget(self.mode)
+        row.addSpacing(10)
+        self.q_lab = self.T(mk_label("", 10, COL_SUB), "quality_label")
+        row.addWidget(self.q_lab)
+        self.qual = Select(v, [], "std", width=150)
+        self.qual.changed.connect(self._qual_changed)
+        row.addWidget(self.qual)
         row.addStretch(1)
         lay.addLayout(row)
-        lay.addSpacing(10)
+        lay.addSpacing(8)
+        self.desc = mk_label("", 9, COL_SUB, cls=ElidedLabel)
+        lay.addWidget(self.desc)
+        lay.addSpacing(2)
 
         self.note = mk_label("", 9, COL_DIM, cls=ElidedLabel)
         lay.addWidget(self.note)
@@ -2080,8 +2130,14 @@ class UploadView(QWidget, Tr):
         self.card.set_file(path.name, f"{size:.1f} MB{dur}")
         self.refresh()
 
-    def _mode_changed(self, val):
-        self.v.cfg["mode"] = val
+    def _stems_changed(self, val):
+        _, q = MODE_PARTS[norm_mode(self.v.cfg["mode"])]
+        self.v.cfg["mode"] = MODE_MAP[(val, q)]
+        self.refresh()
+
+    def _qual_changed(self, val):
+        g, _ = MODE_PARTS[norm_mode(self.v.cfg["mode"])]
+        self.v.cfg["mode"] = MODE_MAP[(g, val)]
         self.refresh()
 
     def refresh(self):
@@ -2089,8 +2145,13 @@ class UploadView(QWidget, Tr):
             self.sub.setText(tr("sub_split_folder", path=self.v.cfg["out_folder"]))
         else:
             self.sub.setText(tr("sub_split"))
-        items = [(k, tr(f"mode_{k}")) for k in MODES]
-        self.mode.set_items(items, self.v.cfg["mode"])
+        self.v.cfg["mode"] = norm_mode(self.v.cfg["mode"])
+        grp, qual = MODE_PARTS[self.v.cfg["mode"]]
+        self.mode.set_items([(g, tr("stems_" + g)) for g in ("6", "4", "2")], grp)
+        self.qual.set_items([(q, tr("q_" + q)) for q in ("std", "hq", "max")], qual)
+        pm = mode_params(self.v.cfg["mode"])
+        ft = tr("q_ft") if MODES[self.v.cfg["mode"]]["model"] == "htdemucs_ft" else ""
+        self.desc.setText(tr("stems_d_" + grp) + "  ·  " + tr("q_d_" + qual, s=pm["shifts"], o=f"{pm['overlap']:g}", ft=ft))
         has = self.path is not None
         cached = bool(has and cached_stems(self.path, self.v.cfg["mode"]))
         self.go.setEnabled(has)
