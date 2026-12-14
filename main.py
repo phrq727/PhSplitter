@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import threading
 import time
+import traceback
 from collections import deque
 from pathlib import Path
 
@@ -46,7 +47,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QAbstractButton, QScrollAr
                                QMessageBox, QColorDialog, QGraphicsDropShadowEffect, QSystemTrayIcon)
 
 APP_NAME = "PhSplitter"
-APP_VER = "1.0.0"
+APP_VER = "1.1"
 FONT = "Segoe UI"
 DEFAULT_ACCENT = "#8469b8"
 ACCENT_PRESETS = ["#8469b8", "#9a80c8", "#6f64b4", "#a2709f", "#6d86b8", "#5fa39a"]
@@ -123,7 +124,7 @@ def cfg_path() -> Path:
 
 CFG_DEFAULTS = {"lang": "en", "accent": DEFAULT_ACCENT, "grain": True, "last_dir": "",
                 "mode": "htdemucs_6s", "device": "auto", "out_dev": "", "master": 1.0,
-                "out_mode": "track", "out_folder": "", "notify": True, "alt": False}
+                "out_mode": "track", "out_folder": "", "notify": True, "alt": False, "speed": {}}
 
 
 def load_cfg() -> dict:
@@ -164,6 +165,23 @@ STR = {
         "mode_htdemucs": "4 stems — vocals, drums, bass, other (faster)",
         "mode_htdemucs_ft": "4 stems, fine-tuned — best quality, slower",
         "mode_vocals": "Vocals / Instrumental — karaoke",
+        "mode_htdemucs_hq": "4 stems, high quality — 2 shifts (slow)",
+        "mode_htdemucs_max": "4 stems, MAXIMUM — 5 shifts (very slow)",
+        "est": "Estimated time: ~{t}",
+        "est_rough": "Estimated time: ~{t} (rough — gets more accurate after the first run)",
+        "bits24": " · 24-bit output",
+        "warn_cpu": "No GPU is used — this will take a very long time.",
+        "d_cfg": "{dev} · models {nb} · shifts {s} · overlap {o}{bits}",
+        "d_model": "Model {i}/{n}", "d_shift": "Shift {i}/{n}", "d_part": "Pass {pct}%",
+        "d_elapsed": "Elapsed {t}",
+        "st_save_n": "Saving stem {i}/{n}: {name}…",
+        "dev_gpu_short": "GPU", "dev_cpu_short": "CPU",
+        "after_label": "When finished", "after_none": "Do nothing",
+        "after_o_sleep": "Put the PC to sleep", "after_o_off": "Shut down the PC",
+        "after_d_sleep": "The PC will go to sleep in {s} s.",
+        "after_d_off": "The PC will shut down in {s} s.",
+        "after_cancel": "Cancel",
+        "log_path": "Processing log: {path}", "err_log": "\n\nLog: {path}",
         "btn_split": "Split track", "btn_open": "Open stems", "btn_resplit": "Split again",
         "out_folder": "Output folder: {path}",
         "cache_found": "Stems for this mode already exist — they open instantly.",
@@ -211,7 +229,7 @@ STR = {
         "pick_title": "Choose an audio file", "pick_audio": "Audio files", "pick_all": "All files",
         "pick_accent": "Accent colour",
         "stem_vocals": "Vocals", "stem_drums": "Drums", "stem_bass": "Bass", "stem_guitar": "Guitar",
-        "stem_piano": "Piano / Keys", "stem_other": "Synths / Other", "stem_no_vocals": "Instrumental",
+        "stem_piano": "Piano / Keys", "stem_other": "Other", "stem_no_vocals": "Instrumental",
     },
     "ru": {
         "nav_split": "Разделение", "nav_mixer": "Микшер", "nav_settings": "Настройки",
@@ -230,6 +248,23 @@ STR = {
         "mode_htdemucs": "4 дорожки — вокал, ударные, бас, прочее (быстрее)",
         "mode_htdemucs_ft": "4 дорожки, точная модель — лучшее качество, медленнее",
         "mode_vocals": "Вокал / Минус — караоке",
+        "mode_htdemucs_hq": "4 дорожки, высокое качество — 2 прохода (долго)",
+        "mode_htdemucs_max": "4 дорожки, МАКСИМУМ — 5 проходов (очень долго)",
+        "est": "Оценка времени: ~{t}",
+        "est_rough": "Оценка времени: ~{t} (примерно — уточнится после первой обработки)",
+        "bits24": " · вывод в 24 бита",
+        "warn_cpu": "Видеокарта не используется — обработка займёт очень много времени.",
+        "d_cfg": "{dev} · моделей {nb} · сдвигов {s} · перекрытие {o}{bits}",
+        "d_model": "Модель {i}/{n}", "d_shift": "Сдвиг {i}/{n}", "d_part": "Проход {pct}%",
+        "d_elapsed": "Прошло {t}",
+        "st_save_n": "Сохранение дорожки {i}/{n}: {name}…",
+        "dev_gpu_short": "Видеокарта", "dev_cpu_short": "Процессор",
+        "after_label": "По завершении", "after_none": "Ничего не делать",
+        "after_o_sleep": "Перевести ПК в сон", "after_o_off": "Выключить ПК",
+        "after_d_sleep": "Компьютер уйдёт в сон через {s} с.",
+        "after_d_off": "Компьютер выключится через {s} с.",
+        "after_cancel": "Отмена",
+        "log_path": "Лог обработки: {path}", "err_log": "\n\nЛог: {path}",
         "btn_split": "Обработать трек", "btn_open": "Открыть дорожки", "btn_resplit": "Обработать заново",
         "out_folder": "Папка вывода: {path}",
         "cache_found": "Дорожки для этого режима уже есть — откроются мгновенно.",
@@ -277,7 +312,7 @@ STR = {
         "pick_title": "Выберите аудиофайл", "pick_audio": "Аудиофайлы", "pick_all": "Все файлы",
         "pick_accent": "Цвет акцента",
         "stem_vocals": "Вокал", "stem_drums": "Ударные", "stem_bass": "Бас", "stem_guitar": "Гитара",
-        "stem_piano": "Клавишные / Пианино", "stem_other": "Синтезаторы / Прочее",
+        "stem_piano": "Клавишные / Пианино", "stem_other": "Прочее",
         "stem_no_vocals": "Минус (инструментал)",
     },
 }
@@ -319,8 +354,13 @@ def fmt_time(sec):
 
 def fmt_eta(sec):
     m, s = divmod(max(1, int(sec)), 60)
+    h, m = divmod(m, 60)
     if LANG == "ru":
+        if h:
+            return f"{h} ч {m} мин"
         return f"{m} мин {s} с" if m else f"{s} с"
+    if h:
+        return f"{h} h {m} min"
     return f"{m} min {s} s" if m else f"{s} s"
 
 
@@ -334,6 +374,12 @@ MODES = {
                      stems=["vocals", "drums", "bass", "other"]),
     "htdemucs_ft": dict(model="htdemucs_ft", suffix="_ft", two=None,
                         stems=["vocals", "drums", "bass", "other"]),
+    # quality presets: fine-tuned bag of 4 models, N random shifts averaged, wide chunk overlap,
+    # 24-bit output for lossless sources.  shifts / overlap are the two numbers to tweak.
+    "htdemucs_hq": dict(model="htdemucs_ft", suffix="_hq", two=None, shifts=2, overlap=0.5, hires=True,
+                        stems=["vocals", "drums", "bass", "other"]),
+    "htdemucs_max": dict(model="htdemucs_ft", suffix="_max", two=None, shifts=5, overlap=0.6, hires=True,
+                         stems=["vocals", "drums", "bass", "other"]),
     "vocals": dict(model="htdemucs", suffix="_karaoke", two="vocals",
                    stems=["vocals", "no_vocals"]),
 }
@@ -354,8 +400,46 @@ def target_ext_for(path: Path) -> str:
     return ext if ext in AUDIO_EXTS else ".mp3"
 
 
+LOSSLESS_EXTS = {".wav", ".flac", ".aiff"}
+DEFAULT_SPEED = {"cuda": 0.05, "cpu": 0.5}     # rough seconds of work per second of audio; refined after each run
 
-def _convert_stem(src_wav: Path, dst_path: Path):
+
+def mode_params(mode: str) -> dict:
+    m = MODES[mode]
+    return dict(nb=int(m.get("nb", 4 if m["model"] == "htdemucs_ft" else 1)),
+                shifts=max(1, int(m.get("shifts", 1))),
+                overlap=float(m.get("overlap", 0.25)),
+                hires=bool(m.get("hires", False)))
+
+
+def wants_24bit(path, mode: str) -> bool:
+    """Quality presets keep 24 bits, but only when the source itself is lossless (wav / flac / aiff)."""
+    return mode_params(mode)["hires"] and Path(path).suffix.lower() in LOSSLESS_EXTS
+
+
+def work_units(mode: str) -> float:
+    p = mode_params(mode)
+    return p["nb"] * p["shifts"] / (1.0 - p["overlap"])
+
+
+def estimate_seconds(mode: str, dur: float, dev: str, speed: dict):
+    """(seconds, calibrated). calibrated=False -> the built-in rough speed was used."""
+    k = speed.get(dev)
+    return dur * work_units(mode) * (k or DEFAULT_SPEED[dev]), bool(k)
+
+
+def run_system_action(act: str):
+    try:
+        if act == "off":
+            subprocess.Popen(["shutdown", "/s", "/t", "5"], creationflags=0x08000000)
+        elif act == "sleep":
+            subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], creationflags=0x08000000)
+    except Exception:
+        pass
+
+
+
+def _convert_stem(src_wav: Path, dst_path: Path, hires: bool = False):
     ext = dst_path.suffix.lower()
     if ext == ".wav":
         shutil.move(str(src_wav), str(dst_path))
@@ -372,6 +456,10 @@ def _convert_stem(src_wav: Path, dst_path: Path):
         cmd += ["-codec:a", "libopus", "-b:a", "192k"]
     elif ext == ".flac":
         cmd += ["-codec:a", "flac"]
+        if hires:
+            cmd += ["-sample_fmt", "s32", "-bits_per_raw_sample", "24"]
+    elif ext == ".aiff" and hires:
+        cmd += ["-codec:a", "pcm_s24be"]
     cmd.append(str(dst_path))
 
     res = subprocess.run(cmd, capture_output=True, text=True)
@@ -996,8 +1084,35 @@ class _Sink:
 PCT = re.compile(r"(\d{1,3})%\|")
 
 
+def log_path() -> Path:
+    return cfg_path().with_name(f"{APP_NAME}.log")
+
+
+class RunLog:
+    """Plain-text processing log next to settings.json (trimmed past ~400 KB). Never raises."""
+    MAX = 400_000
+
+    def __init__(self):
+        self.p = log_path()
+        self.t0 = time.time()
+        try:
+            if self.p.exists() and self.p.stat().st_size > self.MAX:
+                self.p.write_text(self.p.read_text("utf-8", "replace")[-self.MAX // 2:], "utf-8")
+        except Exception:
+            pass
+        self("=" * 60)
+
+    def __call__(self, msg: str):
+        try:
+            with open(self.p, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{time.time() - self.t0:8.1f}s] {msg}\n")
+        except Exception:
+            pass
+
+
 class SplitWorker(QObject):
     progress = Signal(float, str, float, int)     # fraction 0..1, stage, eta seconds (-1 unknown), download pct
+    info = Signal(dict)                           # detailed status for the progress card
     done = Signal(list)
     failed = Signal(str)
     cancelled = Signal()
@@ -1007,6 +1122,8 @@ class SplitWorker(QObject):
         self.engine, self.path, self.mode, self.device, self.force = engine, path, mode, device, force
         self._cancel = threading.Event()
         self.thread = None
+        self.speed = None            # (device, seconds per unit of work) measured on this run
+        self.log = RunLog()
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -1028,7 +1145,9 @@ class SplitWorker(QObject):
                 if tmp.exists():
                     shutil.rmtree(tmp, ignore_errors=True)
                 self._emit(0.0, "model")
+                self._start_info()
                 self._demucs(tmp)
+                self._finish_sep()
                 self._emit(0.975, "save")
                 wanted = set(MODES[self.mode]["stems"])
                 found = {
@@ -1041,37 +1160,86 @@ class SplitWorker(QObject):
                 out_dir.mkdir(parents=True, exist_ok=True)
                 ext = target_ext_for(self.path)
                 files = []
-                for name in MODES[self.mode]["stems"]:
-                    if name in found:
-                        dest = out_dir / f"{name}{ext}"
-                        if dest.exists():
-                            dest.unlink()
-                        _convert_stem(found[name], dest)
-                        files.append(dest)
+                names = [n for n in MODES[self.mode]["stems"] if n in found]
+                hires = wants_24bit(self.path, self.mode)
+                for i, name in enumerate(names, 1):
+                    self.info.emit(dict(kind="save", i=i, n=len(names), name=name))
+                    self._emit(0.975 + 0.01 * (i - 1) / len(names), "save")
+                    dest = out_dir / f"{name}{ext}"
+                    if dest.exists():
+                        dest.unlink()
+                    _convert_stem(found[name], dest, hires)
+                    self.log(f"saved {dest.name} ({dest.stat().st_size / 1048576:.1f} MB)")
+                    files.append(dest)
                 shutil.rmtree(tmp, ignore_errors=True)
             self._emit(0.985, "load")
             self.engine.load_stems(files)
+            self.log(f"done: {len(files)} stems")
             self.done.emit([str(f) for f in files])
         except Cancelled:
             shutil.rmtree(tmp, ignore_errors=True)
+            self.log("cancelled by the user")
             self.cancelled.emit()
         except Exception as exc:
             shutil.rmtree(tmp, ignore_errors=True)
             if self._cancel.is_set():
+                self.log("cancelled by the user")
                 self.cancelled.emit()
             else:
-                self.failed.emit(str(exc) or exc.__class__.__name__)
+                self.log("FAILED:\n" + traceback.format_exc())
+                self.failed.emit((str(exc) or exc.__class__.__name__) + tr("err_log", path=log_path()))
+
+    def _real_device(self):
+        if self.device in ("cpu", "cuda"):
+            return self.device
+        try:
+            import torch
+            return "cuda" if torch.cuda.is_available() else "cpu"
+        except Exception:
+            return "cpu"
+
+    def _start_info(self):
+        p = mode_params(self.mode)
+        self.dev_kind = self._real_device()
+        hires = wants_24bit(self.path, self.mode)
+        try:
+            self.dur = sf.info(str(self.path)).duration
+        except Exception:
+            self.dur = None
+        self.info.emit(dict(kind="cfg", dev=self.dev_kind, nb=p["nb"], shifts=p["shifts"],
+                            overlap=p["overlap"], bits24=hires))
+        self.log(f"start: {self.path} | mode={self.mode} model={MODES[self.mode]['model']} "
+                 f"models={p['nb']} shifts={p['shifts']} overlap={p['overlap']} device={self.dev_kind} "
+                 f"(setting: {self.device}) 24bit={hires} duration={self.dur}")
+
+    def _finish_sep(self):
+        t0 = getattr(self, "sep_t0", None)
+        if not t0:
+            return
+        el = time.time() - t0
+        self.log(f"separation finished in {el:.1f} s")
+        dur = getattr(self, "dur", None)
+        if dur and dur > 20:                         # very short files say nothing about the speed
+            self.speed = (self.dev_kind, el / (dur * work_units(self.mode)))
 
     def _demucs(self, tmp: Path):
         m = MODES[self.mode]
+        p = mode_params(self.mode)
         args = ["-n", m["model"], "-o", str(tmp)]
         if m["two"]:
             args += ["--two-stems", m["two"]]
+        if p["shifts"] != 1:
+            args += ["--shifts", str(p["shifts"])]
+        if p["overlap"] != 0.25:
+            args += ["--overlap", str(p["overlap"])]
+        if wants_24bit(self.path, self.mode):
+            args.append("--int24")
         if self.device in ("cpu", "cuda"):
             args += ["-d", self.device]
         args.append(str(self.path))
+        self.log("demucs args: " + " ".join(args))
 
-        st = dict(phase="model", bag=0, nb=1, last=0, t0=None)
+        st = dict(phase="model", bag=0, nb=p["nb"], last=0, t0=None)
         tail = deque(maxlen=12)
 
         def feed(s):
@@ -1079,12 +1247,14 @@ class SplitWorker(QObject):
                 ln = ln.strip()
                 if ln and "%|" not in ln:
                     tail.append(ln[-300:])
+                    self.log("demucs: " + ln[-300:])
             mb = re.search(r"bag of (\d+) models", s)
             if mb:
                 st["nb"] = max(1, int(mb.group(1)))
             if "Separating track" in s:
                 st["phase"] = "sep"
-                st["t0"] = time.time()
+                st["t0"] = self.sep_t0 = time.time()
+                self.log("separation started")
                 self._emit(0.05, "sep")
                 return
             mp = PCT.search(s)
@@ -1096,16 +1266,22 @@ class SplitWorker(QObject):
             if st["phase"] == "model":                       # weights download bar
                 self._emit(0.05 * v / 100.0, "model", -1, v)
                 return
-            if v < st["last"] - 40:                          # next model of a "bag"
+            if v < st["last"]:                               # tqdm bar restarted = next pass (model x shift)
                 st["bag"] += 1
+                self.log(f"pass {st['bag'] + 1}/{st['nb'] * p['shifts']} started")
             st["last"] = v
-            frac = (min(st["bag"], st["nb"] - 1) + v / 100.0) / st["nb"]
+            n_pass = max(1, st["nb"] * p["shifts"])
+            idx = min(st["bag"], n_pass - 1)
+            frac = (idx + v / 100.0) / n_pass
             overall = 0.05 + 0.92 * frac
-            eta = -1.0
-            if st["t0"] and frac > 0.04:
+            eta, el = -1.0, 0.0
+            if st["t0"]:
                 el = time.time() - st["t0"]
-                eta = el * (1.0 - frac) / frac
+                if frac > 0.04:
+                    eta = el * (1.0 - frac) / frac
             self._emit(overall, "sep", eta)
+            self.info.emit(dict(kind="sep", model=idx // p["shifts"] + 1, nb=st["nb"],
+                                shift=idx % p["shifts"] + 1, shifts=p["shifts"], part=v, elapsed=el))
 
         old = sys.stdout, sys.stderr
         sink = _Sink(feed, self._cancel)
@@ -1854,6 +2030,10 @@ class UploadView(QWidget, Tr):
 
         self.note = mk_label("", 9, COL_DIM, cls=ElidedLabel)
         lay.addWidget(self.note)
+        self.est = mk_label("", 9, COL_SUB, cls=ElidedLabel)
+        lay.addWidget(self.est)
+        self.warn = mk_label("", 9, QColor(214, 168, 112), cls=ElidedLabel)
+        lay.addWidget(self.warn)
         lay.addSpacing(16)
 
         bottom = QHBoxLayout()
@@ -1888,8 +2068,10 @@ class UploadView(QWidget, Tr):
         self.path = path
         self.v.cfg["last_dir"] = str(path.parent)
         try:
-            dur = f"  •  {fmt_time(sf.info(str(path)).duration)}"
+            self.dur = sf.info(str(path)).duration
+            dur = f"  •  {fmt_time(self.dur)}"
         except Exception:
+            self.dur = None
             dur = ""
         size = path.stat().st_size / (1024 * 1024)
         self.card.set_file(path.name, f"{size:.1f} MB{dur}")
@@ -1918,6 +2100,27 @@ class UploadView(QWidget, Tr):
             self.note.setText(txt)
         else:
             self.note.setText("")
+        self._update_estimate(cached)
+
+    def _update_estimate(self, cached):
+        est, warn = "", ""
+        mode = self.v.cfg["mode"]
+        dev = self.v.device_kind()
+        dur = getattr(self, "dur", None)
+        if self.path is not None and not cached and dev:
+            if dur:
+                sec, exact = estimate_seconds(mode, dur, dev, self.v.cfg.get("speed", {}))
+                est = tr("est" if exact else "est_rough", t=fmt_eta(sec))
+                if wants_24bit(self.path, mode):
+                    est += tr("bits24")
+                if dev == "cpu" and sec >= 600:
+                    warn = tr("warn_cpu")
+            elif dev == "cpu" and work_units(mode) >= 8:
+                warn = tr("warn_cpu")
+        self.est.setText(est)
+        self.est.setVisible(bool(est))
+        self.warn.setText(warn)
+        self.warn.setVisible(bool(warn))
 
 
 class ProgressLine(QWidget):
@@ -2044,11 +2247,31 @@ class ProgressView(QWidget, Tr):
         self.eta = mk_label("", 9.5, COL_SUB)
         self.eta.setAlignment(Qt.AlignCenter)
         cl.addWidget(self.eta)
+        cl.addSpacing(4)
+        self.detail = mk_label("", 9.5, COL_TEXT)
+        self.detail.setAlignment(Qt.AlignCenter)
+        cl.addWidget(self.detail)
+        self.detail2 = mk_label("", 9, COL_DIM)
+        self.detail2.setAlignment(Qt.AlignCenter)
+        cl.addWidget(self.detail2)
+        self.info, self.cfg_info = None, None
         cl.addSpacing(6)
         self.hint = self.T(mk_label("", 9, COL_DIM), "hint_first")
         self.hint.setAlignment(Qt.AlignCenter)
         cl.addWidget(self.hint)
-        cl.addSpacing(18)
+        cl.addSpacing(12)
+        arow = QHBoxLayout()
+        arow.setSpacing(12)
+        arow.addStretch(1)
+        self.after_lab = self.T(mk_label("", 9.5, COL_SUB), "after_label")
+        arow.addWidget(self.after_lab)
+        self.after = Select(v, [], "none", 230)
+        self.after.changed.connect(self._after_changed)
+        arow.addWidget(self.after)
+        arow.addStretch(1)
+        cl.addLayout(arow)
+        self.refresh_after()
+        cl.addSpacing(14)
         row = QHBoxLayout()
         row.addStretch(1)
         self.cancel = ActionButton(v, "", "close", filled=False)
@@ -2075,12 +2298,56 @@ class ProgressView(QWidget, Tr):
         self.percent.setText("0%")
         self.cancel.setEnabled(True)
         self.update_progress(0.0, "model", -1.0, -1)
+        self.info, self.cfg_info = None, None
+        self.detail.setText("")
+        self.detail2.setText("")
+        self.v.after_action = "none"          # the "when finished" choice is for one run only
+        self.refresh_after()
 
     def retranslate(self):
         self.retr()
         if self.name:
             self.name_lab.setText(tr("processing", name=self.name))
         self.update_progress(*self.last)
+        self.refresh_after()
+        self._show_info()
+
+    def refresh_after(self):
+        win = os.name == "nt"
+        self.after_lab.setVisible(win)
+        self.after.setVisible(win)
+        self.after.set_items([("none", tr("after_none")), ("sleep", tr("after_o_sleep")),
+                              ("off", tr("after_o_off"))], getattr(self.v, "after_action", "none"))
+
+    def _after_changed(self, val):
+        self.v.after_action = val
+
+    def set_info(self, d):
+        if d.get("kind") == "cfg":
+            self.cfg_info = d
+        else:
+            self.info = d
+        self._show_info()
+
+    def _show_info(self):
+        c, d = self.cfg_info, self.info
+        if c:
+            dev = tr("dev_gpu_short") if c["dev"] == "cuda" else tr("dev_cpu_short")
+            self.detail2.setText(tr("d_cfg", dev=dev, nb=c["nb"], s=c["shifts"], o=f"{c['overlap']:g}",
+                                    bits=tr("bits24") if c["bits24"] else ""))
+        if not d:
+            return
+        if d["kind"] == "save":
+            self.detail.setText(tr("st_save_n", i=d["i"], n=d["n"], name=tr("stem_" + d["name"])))
+        elif d["kind"] == "sep":
+            parts = []
+            if d["nb"] > 1:
+                parts.append(tr("d_model", i=d["model"], n=d["nb"]))
+            if d["shifts"] > 1:
+                parts.append(tr("d_shift", i=d["shift"], n=d["shifts"]))
+            parts.append(tr("d_part", pct=d["part"]))
+            parts.append(tr("d_elapsed", t=fmt_time(d["elapsed"])))
+            self.detail.setText("  ·  ".join(parts))
 
     def set_cancelling(self):
         self.cancel.setEnabled(False)
@@ -2707,6 +2974,8 @@ class SettingsPage(QScrollArea, Tr):
         self._row(c3, "set_dev", self.dev)
         self.gpu_lab = mk_label("", 9, COL_DIM)
         c3.addWidget(self.gpu_lab)
+        self.log_lab = mk_label("", 9, COL_DIM, cls=ElidedLabel)
+        c3.addWidget(self.log_lab)
         lay.addSpacing(12)
 
         # --- keys
@@ -2759,6 +3028,7 @@ class SettingsPage(QScrollArea, Tr):
                            cfg["device"])
         g = self.v.gpu_name
         self.gpu_lab.setText(tr("gpu_check") if g is None else (tr("gpu_found", name=g) if g else tr("gpu_none")))
+        self.log_lab.setText(tr("log_path", path=log_path()))
 
     def recolor(self):
         c = self.v.acc_l
@@ -2821,6 +3091,7 @@ class MainWindow(QWidget):
         self.out_dir: Path | None = None
         self.busy = False
         self.tray = None
+        self.after_action = "none"
         self._internal_drag = False
         self.alt = bool(self.cfg.get("alt", False))
         self.apply_out_root()
@@ -3022,10 +3293,58 @@ class MainWindow(QWidget):
         self.goto(0)
         self.worker = SplitWorker(self.engine, self.track_path, mode, device, force)
         self.worker.progress.connect(self.on_progress)
+        self.worker.info.connect(self.split.progress.set_info)
         self.worker.done.connect(self.on_done)
         self.worker.failed.connect(self.on_failed)
         self.worker.cancelled.connect(self.on_cancelled)
         self.worker.start()
+
+    def device_kind(self):
+        """'cuda' / 'cpu' as the separation will really run; None while the GPU is still being probed."""
+        d = self.cfg.get("device", "auto")
+        if d in ("cpu", "cuda"):
+            return "cpu" if (d == "cuda" and self.gpu_name == "") else d
+        if self.gpu_name is None:
+            return None
+        return "cuda" if self.gpu_name else "cpu"
+
+    def save_speed(self):
+        sp = getattr(self.worker, "speed", None)
+        if not sp:
+            return
+        dev, k = sp
+        cur = self.cfg.setdefault("speed", {})
+        old = cur.get(dev)
+        cur[dev] = round(k if not old else 0.5 * old + 0.5 * k, 6)
+        save_cfg(self.cfg)
+        self.split.upload.refresh()
+
+    def run_after_action(self):
+        act = getattr(self, "after_action", "none")
+        self.after_action = "none"
+        if act not in ("sleep", "off") or os.name != "nt":
+            return
+        left = [60]
+        box = QMessageBox(QMessageBox.Information, APP_NAME, tr("after_d_" + act, s=left[0]),
+                          QMessageBox.NoButton, self)
+        box.addButton(tr("after_cancel"), QMessageBox.RejectRole)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        tm = QTimer(box)
+
+        def tick():
+            left[0] -= 1
+            if left[0] <= 0:
+                tm.stop()
+                box.close()
+                run_system_action(act)
+            else:
+                box.setText(tr("after_d_" + act, s=left[0]))
+
+        tm.timeout.connect(tick)
+        box.finished.connect(lambda *_: tm.stop())     # any close without the timeout = cancelled
+        self._after_box = box
+        tm.start(1000)
+        box.open()
 
     def cancel_split(self):
         if self.worker:
@@ -3042,7 +3361,9 @@ class MainWindow(QWidget):
         self.sidebar.set_enabled(1, True)
         self.split.show_upload()
         self.notify_done(len(files))
+        self.save_speed()
         QTimer.singleShot(280, lambda: self.goto(1))
+        self.run_after_action()
 
     def on_failed(self, msg):
         self.busy = False
@@ -3117,6 +3438,7 @@ class MainWindow(QWidget):
 
     def on_device(self, val):
         self.cfg["device"] = val
+        self.split.upload.refresh()
 
     def apply_out_root(self):
         global OUT_ROOT
@@ -3149,6 +3471,7 @@ class MainWindow(QWidget):
     def on_gpu(self, name):
         self.gpu_name = name
         self.settings.refresh()
+        self.split.upload.refresh()
 
     def retranslate(self):
         self.setWindowTitle(APP_NAME)
