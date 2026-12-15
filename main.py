@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QAbstractButton, QScrollAr
                                QMessageBox, QColorDialog, QGraphicsDropShadowEffect, QSystemTrayIcon)
 
 APP_NAME = "PhSplitter"
-APP_VER = "1.2"
+APP_VER = "1.3"
 FONT = "Segoe UI"
 DEFAULT_ACCENT = "#8469b8"
 ACCENT_PRESETS = ["#8469b8", "#9a80c8", "#6f64b4", "#a2709f", "#6d86b8", "#5fa39a"]
@@ -124,7 +124,8 @@ def cfg_path() -> Path:
 
 CFG_DEFAULTS = {"lang": "en", "accent": DEFAULT_ACCENT, "grain": True, "last_dir": "",
                 "mode": "htdemucs_6s", "device": "auto", "out_dev": "", "master": 1.0,
-                "out_mode": "track", "out_folder": "", "notify": True, "alt": False, "speed": {}}
+                "out_mode": "track", "out_folder": "", "notify": True, "alt": False, "speed": {},
+                "rl_strict": 0.5}
 
 
 def load_cfg() -> dict:
@@ -163,9 +164,15 @@ STR = {
         "mode_label": "Mode",
         "stems_label": "Stems", "quality_label": "Quality",
         "stems_6": "6 stems", "stems_4": "4 stems", "stems_2": "Vocals / Instrumental",
+        "stems_rl": "Rhythm/Lead Guitar",
         "stems_d_6": "Vocals, drums, bass, guitar, piano, other",
         "stems_d_4": "Vocals, drums, bass, other (guitar and keys stay inside \"other\")",
         "stems_d_2": "Vocals and instrumental (karaoke)",
+        "stems_d_rl": "Vocals, rhythm guitar, lead guitar, other, bass, drums",
+        "rl_hint": "Works best when the rhythm guitars are panned left / right and the lead sits in the centre.",
+        "rl_reuse": "A finished 6-stem split was found - Rhythm/Lead will take only a few seconds.",
+        "rl_mono_warn": "The guitar in this track is almost mono, so it cannot be split into rhythm and lead. "
+                        "Everything went to the Lead stem.",
         "q_std": "Standard", "q_hq": "High", "q_max": "Maximum",
         "q_d_std": "Standard: one pass, fastest",
         "q_d_hq": "High: {s} shifts, overlap {o}{ft} — slow",
@@ -223,6 +230,9 @@ STR = {
         "set_grain": "Film texture",
         "set_audio": "Audio", "set_out": "Output device", "out_default": "System default",
         "set_proc": "Processing", "set_dev": "Device for separation",
+        "set_rl": "Lead strictness (Rhythm/Lead)",
+        "set_rl_d": "Lower: more goes to Lead (more rhythm may leak in).  Higher: only clearly detected lead goes to Lead.  "
+                    "Press \"Split again\" to re-apply it in seconds.",
         "dev_auto": "Auto (GPU if available)", "dev_cpu": "CPU", "dev_cuda": "GPU (CUDA)",
         "gpu_check": "Checking for a GPU…",
         "gpu_found": "GPU detected: {name}",
@@ -239,6 +249,7 @@ STR = {
         "pick_title": "Choose an audio file", "pick_audio": "Audio files", "pick_all": "All files",
         "pick_accent": "Accent colour",
         "stem_vocals": "Vocals", "stem_drums": "Drums", "stem_bass": "Bass", "stem_guitar": "Guitar",
+        "stem_guitar_rhythm": "Rhythm guitar", "stem_guitar_lead": "Lead guitar",
         "stem_piano": "Key", "stem_other": "Other", "stem_no_vocals": "Instrumental",
     },
     "ru": {
@@ -256,9 +267,15 @@ STR = {
         "mode_label": "Режим",
         "stems_label": "Дорожки", "quality_label": "Качество",
         "stems_6": "6 дорожек", "stems_4": "4 дорожки", "stems_2": "Вокал / Минус",
+        "stems_rl": "Ритм/Лид гитара",
         "stems_d_6": "Вокал, ударные, бас, гитара, клавишные, прочее",
         "stems_d_4": "Вокал, ударные, бас, прочее (гитара и клавишные остаются в «прочем»)",
         "stems_d_2": "Вокал и минус (караоке)",
+        "stems_d_rl": "Вокал, ритм-гитара, лид-гитара, прочее, бас, ударные",
+        "rl_hint": "Лучше всего работает, когда ритм-гитары разведены влево / вправо, а лид стоит по центру.",
+        "rl_reuse": "Найдено готовое разделение на 6 дорожек - Ритм/Лид займёт всего пару секунд.",
+        "rl_mono_warn": "Гитара в этом треке почти моно, поэтому разделить её на ритм и лид нельзя. "
+                        "Всё попало в дорожку «Лид-гитара».",
         "q_std": "Стандарт", "q_hq": "Высокое", "q_max": "Максимум",
         "q_d_std": "Стандарт: один проход, быстрее всего",
         "q_d_hq": "Высокое: сдвигов {s}, перекрытие {o}{ft} — долго",
@@ -316,6 +333,9 @@ STR = {
         "set_grain": "Плёночная фактура",
         "set_audio": "Звук", "set_out": "Устройство вывода", "out_default": "По умолчанию в системе",
         "set_proc": "Обработка", "set_dev": "Устройство для разделения",
+        "set_rl": "Строгость лида (Ритм/Лид)",
+        "set_rl_d": "Меньше: больше звука уходит в лид (может проскакивать ритм).  Больше: в лид попадает только уверенно найденный лид.  "
+                    "Нажми «Разделить заново», чтобы применить за пару секунд.",
         "dev_auto": "Авто (GPU, если есть)", "dev_cpu": "Процессор (CPU)", "dev_cuda": "Видеокарта (CUDA)",
         "gpu_check": "Проверка видеокарты…",
         "gpu_found": "Найдена видеокарта: {name}",
@@ -332,6 +352,7 @@ STR = {
         "pick_title": "Выберите аудиофайл", "pick_audio": "Аудиофайлы", "pick_all": "Все файлы",
         "pick_accent": "Цвет акцента",
         "stem_vocals": "Вокал", "stem_drums": "Ударные", "stem_bass": "Бас", "stem_guitar": "Гитара",
+        "stem_guitar_rhythm": "Ритм-гитара", "stem_guitar_lead": "Лид-гитара",
         "stem_piano": "Клавишные", "stem_other": "Прочее",
         "stem_no_vocals": "Минус (инструментал)",
     },
@@ -387,7 +408,16 @@ def fmt_eta(sec):
 # =============================================================================
 # modes / stems
 # =============================================================================
+# --- RL_SPLIT_PATCH: Rhythm/Lead Guitar -------------------------------------------------
+RL_RAW = ["vocals", "drums", "bass", "guitar", "piano", "other"]          # what demucs really returns
+RL_STEMS = ["vocals", "guitar_rhythm", "guitar_lead", "other", "bass", "drums"]
 MODES = {
+    "guitars_rl": dict(model="htdemucs_6s", suffix="_rl", two=None, rl="htdemucs_6s",
+                       raw=RL_RAW, stems=RL_STEMS),
+    "guitars_rl_hq": dict(model="htdemucs_6s", suffix="_rl_hq", two=None, shifts=2, overlap=0.5, hires=True,
+                          rl="htdemucs_6s_hq", raw=RL_RAW, stems=RL_STEMS),
+    "guitars_rl_max": dict(model="htdemucs_6s", suffix="_rl_max", two=None, shifts=5, overlap=0.6, hires=True,
+                           rl="htdemucs_6s_max", raw=RL_RAW, stems=RL_STEMS),
     "htdemucs_6s": dict(model="htdemucs_6s", suffix="", two=None,
                         stems=["vocals", "drums", "bass", "guitar", "piano", "other"]),
     "htdemucs": dict(model="htdemucs", suffix="_4stems", two=None,
@@ -415,7 +445,8 @@ MODES = {
 # the two selectors on the Split page: (number of stems, quality) -> concrete mode above
 MODE_MAP = {("6", "std"): "htdemucs_6s", ("6", "hq"): "htdemucs_6s_hq", ("6", "max"): "htdemucs_6s_max",
             ("4", "std"): "htdemucs", ("4", "hq"): "htdemucs_hq", ("4", "max"): "htdemucs_max",
-            ("2", "std"): "vocals", ("2", "hq"): "vocals_hq", ("2", "max"): "vocals_max"}
+            ("2", "std"): "vocals", ("2", "hq"): "vocals_hq", ("2", "max"): "vocals_max",
+            ("rl", "std"): "guitars_rl", ("rl", "hq"): "guitars_rl_hq", ("rl", "max"): "guitars_rl_max"}
 MODE_PARTS = {v: k for k, v in MODE_MAP.items()}
 
 
@@ -424,8 +455,9 @@ def norm_mode(key):
     if key == "htdemucs_ft":            # the old single "fine-tuned" mode ~ today's 4 stems / High
         return "htdemucs_hq"
     return key if key in MODE_PARTS else "htdemucs_6s"
-STEM_ORDER = ["vocals", "no_vocals", "guitar", "piano", "other", "bass", "drums"]
+STEM_ORDER = ["vocals", "no_vocals", "guitar_rhythm", "guitar_lead", "guitar", "piano", "other", "bass", "drums"]
 STEM_COLORS = {"vocals": "#b88cf0", "no_vocals": "#8fa8e0", "guitar": "#e07aa8", "piano": "#7f86e8",
+               "guitar_rhythm": "#d9739f", "guitar_lead": "#f5a46b",
                "other": "#9a7be0", "bass": "#6a9be6", "drums": "#4fc3b3"}
 
 
@@ -528,6 +560,217 @@ def cached_stems(path: Path, mode: str):
             if all(f.exists() for f in fb_files):
                 return fb_files
     return None
+
+
+# =============================================================================
+# rhythm / lead guitar split  (RL_SPLIT_PATCH)
+# =============================================================================
+# Rhythm/Lead Guitar, v2 (RL_V2_PATCH)
+# Why v2: v1 only asked "is this bin in the centre?" and dropped the lead wherever the rhythm was louder.
+# v2 works in three steps:
+#  1. spatial: lead = centre (mid) minus the rhythm that leaks into the centre (estimated from the side channel)
+#  2. time: a lead is only taken where one is really playing (centre-coherent power + a peaky, melody-like
+#     harmonic spectrum; the threshold is found per track)
+#  3. pitch: where a melody pitch is found, the lead keeps only the harmonics of that pitch
+# Lead + Rhythm still add up exactly to the original guitar stem.
+RL_NFFT, RL_HOP = 4096, 1024
+RL_STATS = {}                                   # diagnostics of the last split (written to the log)
+TH_A, TH_B, HOLD = 0.55, 0.5, 6                 # lead-presence threshold (x track-adaptive value), hold in frames
+RL_REUSE_EXTS = {".wav", ".flac", ".mp3", ".ogg", ".aiff"}
+
+
+def _rl_sm(x):
+    return x * x * (3.0 - 2.0 * x)
+
+
+def _rl_bx(a, k):
+    """moving average along the frequency axis of a [frames, bins] array."""
+    nb = a.shape[1]
+    c = np.concatenate([np.zeros((a.shape[0], 1), np.float64), np.cumsum(a, axis=1, dtype=np.float64)], axis=1)
+    idx = np.arange(nb)
+    hi = np.minimum(idx + k // 2 + 1, nb)
+    lo = np.maximum(idx - k // 2, 0)
+    return ((c[:, hi] - c[:, lo]) / (hi - lo)).astype(np.float32)
+
+
+def _rl_bt(a, k):
+    """moving average along the time axis (axis 0)."""
+    acc = a.copy()
+    cnt = np.ones((a.shape[0],) + (1,) * (a.ndim - 1), np.float32)
+    for s in range(1, k // 2 + 1):
+        acc[s:] += a[:-s]
+        cnt[s:] += 1
+        acc[:-s] += a[s:]
+        cnt[:-s] += 1
+    return acc / cnt
+
+
+def _rl_otsu(v):
+    """threshold splitting v into a low and a high group (0 when there is no real two-group structure)."""
+    hist, edges = np.histogram(v, bins=64)
+    p = hist / max(hist.sum(), 1)
+    c = (edges[:-1] + edges[1:]) / 2
+    w0 = np.cumsum(p)
+    m0 = np.cumsum(p * c) / np.maximum(w0, 1e-12)
+    mt = (p * c).sum()
+    m1 = (mt - np.cumsum(p * c)) / np.maximum(1 - w0, 1e-12)
+    var = w0 * (1 - w0) * (m0 - m1) ** 2
+    i = int(np.argmax(var))
+    if not (0.03 < w0[i] < 0.97) or m1[i] < 2.0 * max(m0[i], 1e-9):
+        return 0.0
+    return float(c[i])
+
+
+def _rl_comb(f0, fk, hw_rel=0.035, hw_min=16.0):
+    """[B, bins] harmonic comb (1 on the harmonics of f0, 0 between them)."""
+    ratio = fk[None, :] / f0[:, None]
+    hstar = np.maximum(np.round(ratio), 1.0)
+    dist = np.abs(fk[None, :] - hstar * f0[:, None])
+    sig = np.maximum(hw_min, hw_rel * fk)[None, :] / 1.6
+    return np.exp(-0.5 * (dist / sig) ** 2).astype(np.float32)
+
+
+def rl_split(g, strict=0.5, sr=44100):
+    """g: float32 [n, 2] guitar stem.  Returns (rhythm [n,2], lead [n,2], L/R similarity of the whole stem).
+    Lead = centre content after subtracting the rhythm that leaks into the centre, only where a lead is
+    playing (activity gate) and, where a melody pitch is found, only on the harmonics of that pitch.
+    Rhythm = guitar - lead, so the two always add up to the original."""
+    strict = min(1.0, max(0.0, float(strict)))
+    g = np.ascontiguousarray(g, dtype=np.float32)
+    n = len(g)
+    N, H = RL_NFFT, RL_HOP
+    num = den = 0.0
+    for c0 in range(0, n, 1 << 20):
+        a_, b_ = g[c0:c0 + (1 << 20), 0].astype(np.float64), g[c0:c0 + (1 << 20), 1].astype(np.float64)
+        num += float(np.dot(a_, b_))
+        den += float(np.dot(a_, a_) + np.dot(b_, b_))
+    sim_all = 2.0 * num / (den + 1e-12)
+    RL_STATS.clear()
+    if n < 2 * N:
+        return g.copy(), np.zeros_like(g), sim_all
+
+    win = np.sqrt(0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(N) / N)).astype(np.float32)
+    xl = np.zeros(n + 2 * N + H, np.float32)
+    xr = np.zeros(n + 2 * N + H, np.float32)
+    xl[N:N + n] = g[:, 0]
+    xr[N:N + n] = g[:, 1]
+    vl = np.lib.stride_tricks.sliding_window_view(xl, N)[::H]
+    vr = np.lib.stride_tricks.sliding_window_view(xr, N)[::H]
+    nf, nb = len(vl), N // 2 + 1
+    B = 128
+    binhz = sr / N
+    kmax = min(nb, int(10000.0 / binhz) + 1)             # analysis band: up to 10 kHz
+    fk = np.arange(kmax, dtype=np.float32) * binhz
+
+    def spec(b0, b1):
+        return np.fft.rfft(vl[b0:b1] * win, axis=1), np.fft.rfft(vr[b0:b1] * win, axis=1)
+
+    # ---- pass 1: power of mid and side (lightly smoothed in frequency, then in time)
+    Pm = np.empty((nf, kmax), np.float32)
+    Ps = np.empty((nf, kmax), np.float32)
+    for b0 in range(0, nf, B):
+        b1 = min(nf, b0 + B)
+        L, R = spec(b0, b1)
+        M, S = 0.5 * (L + R), 0.5 * (L - R)
+        Pm[b0:b1] = _rl_bx((M.real ** 2 + M.imag ** 2)[:, :kmax].astype(np.float32), 5)
+        Ps[b0:b1] = _rl_bx((S.real ** 2 + S.imag ** 2)[:, :kmax].astype(np.float32), 5)
+    Pm = _rl_bt(Pm, 3)
+    Ps = _rl_bt(Ps, 3)
+    eps = 1e-9 + 1e-7 * float(Pm.mean())
+
+    # ---- lead activity: how much centre-coherent power (mid - side) there is in the 150 Hz - 6 kHz band
+    b_lo, b_hi = int(150 / binhz), min(kmax, int(6000 / binhz))
+    ex = np.maximum(Pm[:, b_lo:b_hi] - Ps[:, b_lo:b_hi], 0.0).sum(1)
+    rho = ex / (Pm[:, b_lo:b_hi].sum(1) + eps)
+    rho = np.convolve(np.pad(rho, (2, 2), mode="edge"), np.ones(5) / 5.0, mode="valid")
+
+    # ---- melody pitch: harmonic summation on the centre-coherent spectrum
+    nc = int(np.log2(1400.0 / 180.0) * 48) + 1
+    cand = 180.0 * 2.0 ** (np.arange(nc) / 48.0)
+    hn = np.arange(1, 11)
+    cb = np.round(cand[:, None] * hn[None, :] / binhz).astype(np.int64)
+    wv = (hn ** -0.6)[None, :] * (cb < kmax - 1)
+    cb = np.minimum(cb, kmax - 2)
+    f0i = np.zeros(nf, np.int64)
+    ratio = np.zeros(nf, np.float32)
+    for b0 in range(0, nf, B):
+        b1 = min(nf, b0 + B)
+        A = np.sqrt(np.maximum(Pm[b0:b1] - Ps[b0:b1], 0.0))
+        Am = np.maximum(np.maximum(A[:, :-2], A[:, 2:]), A[:, 1:-1])
+        Am = np.concatenate([Am[:, :1], Am, Am[:, -1:]], axis=1)
+        sal = (Am[:, cb] * wv[None]).sum(-1)
+        f0i[b0:b1] = sal.argmax(1)
+        ratio[b0:b1] = sal.max(1) / (sal.mean(1) + 1e-12)
+    pad = np.pad(f0i, (2, 2), mode="edge")
+    f0i = np.median(np.lib.stride_tricks.sliding_window_view(pad, 5), axis=1).astype(np.int64)
+    ratio = np.convolve(np.pad(ratio, (1, 1), mode="edge"), np.ones(3) / 3.0, mode="valid")
+    # presence of a lead = centre-coherent power AND a peaky harmonic (melody-like) spectrum; the threshold is
+    # found per track (Otsu on the score) because a quiet lead and a loud lead need different thresholds
+    score = rho * np.maximum(ratio - 2.0, 0.0)
+    score = np.convolve(np.pad(score, (4, 4), mode="edge"), np.ones(9) / 9.0, mode="valid")
+    th = _rl_otsu(score)
+    th = max(th, 0.25) * (TH_A + TH_B * strict)
+    gate = _rl_sm(np.clip((score - 0.8 * th) / (0.4 * th), 0.0, 1.0))
+    # hold: keep the gate open a little around a lead note so that its attack and decay are not cut
+    gate = np.lib.stride_tricks.sliding_window_view(np.pad(gate, (HOLD, HOLD)), 2 * HOLD + 1).max(1)
+    gate = np.convolve(np.pad(gate, (2, 2), mode="edge"), np.ones(5) / 5.0, mode="valid").astype(np.float32)
+    conf = _rl_sm(np.clip((ratio - 2.4) / 1.4, 0.0, 1.0)).astype(np.float32) * gate
+    f0 = cand[f0i].astype(np.float32)
+
+    # ---- pass 2: mask and overlap-add
+    del rho, ratio, score
+    gam = 0.9 + 0.8 * strict
+    beta, lam = 0.85, 0.8
+    lowcut = _rl_sm(np.clip((fk - 100.0) / 60.0, 0.0, 1.0))
+    lead = np.zeros((len(xl), 2), np.float32)
+    rhy = np.zeros((len(xl), 2), np.float32)
+    act = 0.0
+    for b0 in range(0, nf, B):
+        b1 = min(nf, b0 + B)
+        L, R = spec(b0, b1)
+        pm, ps = Pm[b0:b1], Ps[b0:b1]
+        G = np.clip(1.0 - gam * ps / (pm + eps), 0.0, 1.0) ** 1.3
+        cf = conf[b0:b1, None]
+        cmb = _rl_comb(f0[b0:b1], fk)
+        mk = np.maximum(G * (1.0 - beta * cf * (1.0 - cmb)), lam * cf * cmb)
+        mk = mk * gate[b0:b1, None] * lowcut[None, :]
+        hi = mk[:, -60:].mean(1, keepdims=True) * 0.6
+        mask = np.concatenate([mk, np.repeat(hi, nb - kmax, axis=1)], axis=1) if nb > kmax else mk
+        ld = mask.astype(np.float32) * (0.5 * (L + R))
+        ld_t = np.fft.irfft(ld, N, axis=1) * win
+        rl_t = np.fft.irfft(L - ld, N, axis=1) * win
+        rr_t = np.fft.irfft(R - ld, N, axis=1) * win
+        for k in range(b1 - b0):
+            s = (b0 + k) * H
+            lead[s:s + N, 0] += ld_t[k]
+            lead[s:s + N, 1] += ld_t[k]
+            rhy[s:s + N, 0] += rl_t[k]
+            rhy[s:s + N, 1] += rr_t[k]
+    lead *= 0.5                                     # sqrt-hann^2 at 75 % overlap sums to 2
+    rhy *= 0.5
+    lead, rhy = lead[N:N + n], rhy[N:N + n]
+    e_l = e_g = 0.0
+    for c0 in range(0, n, 1 << 20):
+        e_l += float((lead[c0:c0 + (1 << 20), 0].astype(np.float64) ** 2).sum())
+        e_g += float((g[c0:c0 + (1 << 20)].astype(np.float64) ** 2).sum()) / 2
+    RL_STATS.update(active=round(float((gate > 0.5).mean()), 3),
+                    pitch=round(float((conf > 0.5).mean()), 3),
+                    lead_share=round(e_l / (e_g + 1e-12), 3))
+    return rhy, lead, sim_all
+
+
+def rl_reuse_files(path, mode):
+    """Rhythm/Lead modes: files of an already finished 6-stem split of the same quality (or None)."""
+    src = MODES[mode].get("rl")
+    if not src:
+        return None
+    files = cached_stems(path, src)
+    if not files:
+        return None
+    ext = target_ext_for(path)
+    if ext not in RL_REUSE_EXTS or any(f.suffix.lower() != ext for f in files):
+        return None
+    return files
 
 
 # =============================================================================
@@ -1157,6 +1400,8 @@ class SplitWorker(QObject):
     done = Signal(list)
     failed = Signal(str)
     cancelled = Signal()
+    rl_strict = 0.5                  # Rhythm/Lead: how strictly the centre is treated as lead (set by the window)
+    rl_mono = False                  # Rhythm/Lead: the guitar stem was (almost) mono
 
     def __init__(self, engine: Engine, path: Path, mode: str, device: str, force: bool):
         super().__init__()
@@ -1185,19 +1430,30 @@ class SplitWorker(QObject):
                 tmp.parent.mkdir(parents=True, exist_ok=True)
                 if tmp.exists():
                     shutil.rmtree(tmp, ignore_errors=True)
-                self._emit(0.0, "model")
-                self._start_info()
-                self._demucs(tmp)
-                self._finish_sep()
-                self._emit(0.975, "save")
-                wanted = set(MODES[self.mode]["stems"])
-                found = {
-                    w.stem: w
-                    for w in tmp.rglob("*")
-                    if w.is_file() and w.stem in wanted and w.suffix.lower() in AUDIO_EXTS
-                }
+                reuse = rl_reuse_files(self.path, self.mode)
+                direct = set()                           # stems that can simply be copied from the 6-stem split
+                if reuse:
+                    self.log("rhythm/lead: re-using the finished 6-stem split: " + str(reuse[0].parent))
+                    self._emit(0.9, "sep")
+                    found = {f.stem: f for f in reuse}
+                    direct = {"vocals", "drums", "bass"}
+                else:
+                    self._emit(0.0, "model")
+                    self._start_info()
+                    self._demucs(tmp)
+                    self._finish_sep()
+                    self._emit(0.975, "save")
+                    wanted = set(MODES[self.mode].get("raw", MODES[self.mode]["stems"]))
+                    found = {
+                        w.stem: w
+                        for w in tmp.rglob("*")
+                        if w.is_file() and w.stem in wanted and w.suffix.lower() in AUDIO_EXTS
+                    }
                 if not found:
                     raise RuntimeError(tr("err_nowav"))
+                if MODES[self.mode].get("rl"):
+                    self._emit(0.975, "save")
+                    found = self._rl_stage(found, tmp)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 ext = target_ext_for(self.path)
                 files = []
@@ -1209,7 +1465,10 @@ class SplitWorker(QObject):
                     dest = out_dir / f"{name}{ext}"
                     if dest.exists():
                         dest.unlink()
-                    _convert_stem(found[name], dest, hires)
+                    if name in direct and found[name].suffix.lower() == ext.lower():
+                        shutil.copy2(str(found[name]), str(dest))
+                    else:
+                        _convert_stem(found[name], dest, hires)
                     self.log(f"saved {dest.name} ({dest.stat().st_size / 1048576:.1f} MB)")
                     files.append(dest)
                 shutil.rmtree(tmp, ignore_errors=True)
@@ -1229,6 +1488,43 @@ class SplitWorker(QObject):
             else:
                 self.log("FAILED:\n" + traceback.format_exc())
                 self.failed.emit((str(exc) or exc.__class__.__name__) + tr("err_log", path=log_path()))
+
+    def _rl_stage(self, found, tmp):
+        """Rhythm/Lead: split the guitar stem, fold piano into 'other'. Returns {stem name: file}."""
+        work = tmp / "_rl"
+        work.mkdir(parents=True, exist_ok=True)
+        if "guitar" not in found:
+            raise RuntimeError(tr("err_nowav"))
+
+        def rd(p):
+            d, sr = sf.read(str(p), dtype="float32", always_2d=True)
+            if d.shape[1] == 1:
+                d = np.repeat(d, 2, axis=1)
+            return np.ascontiguousarray(d[:, :2]), sr
+
+        g, sr = rd(found["guitar"])
+        strict = float(self.rl_strict)
+        self.log(f"rhythm/lead split: strictness={strict:.2f} sr={sr} length={len(g) / sr:.1f}s")
+        t0 = time.time()
+        rhy, lead, sim = rl_split(g, strict, sr)
+        self.rl_mono = sim > 0.97
+        self.log(f"rhythm/lead done in {time.time() - t0:.1f}s, guitar L/R similarity={sim:.3f} {dict(RL_STATS)}"
+                 + ("  (almost mono!)" if self.rl_mono else ""))
+        out = {k: v for k, v in found.items() if k in ("vocals", "drums", "bass")}
+        for name, arr in (("guitar_rhythm", rhy), ("guitar_lead", lead)):
+            p = work / f"{name}.wav"
+            sf.write(str(p), arr, sr, subtype="FLOAT")
+            out[name] = p
+        parts = [rd(found[k]) for k in ("other", "piano") if k in found]
+        if parts:
+            n = max(len(d) for d, _ in parts)
+            mix = np.zeros((n, 2), np.float32)
+            for d, _ in parts:
+                mix[:len(d)] += d
+            p = work / "other.wav"
+            sf.write(str(p), mix, parts[0][1], subtype="FLOAT")
+            out["other"] = p
+        return out
 
     def _real_device(self):
         if self.device in ("cpu", "cuda"):
@@ -2079,6 +2375,8 @@ class UploadView(QWidget, Tr):
         lay.addSpacing(8)
         self.desc = mk_label("", 9, COL_SUB, cls=ElidedLabel)
         lay.addWidget(self.desc)
+        self.rl_hint = mk_label("", 9, COL_DIM, cls=ElidedLabel)
+        lay.addWidget(self.rl_hint)
         lay.addSpacing(2)
 
         self.note = mk_label("", 9, COL_DIM, cls=ElidedLabel)
@@ -2147,11 +2445,13 @@ class UploadView(QWidget, Tr):
             self.sub.setText(tr("sub_split"))
         self.v.cfg["mode"] = norm_mode(self.v.cfg["mode"])
         grp, qual = MODE_PARTS[self.v.cfg["mode"]]
-        self.mode.set_items([(g, tr("stems_" + g)) for g in ("6", "4", "2")], grp)
+        self.mode.set_items([(g, tr("stems_" + g)) for g in ("6", "4", "2", "rl")], grp)
         self.qual.set_items([(q, tr("q_" + q)) for q in ("std", "hq", "max")], qual)
         pm = mode_params(self.v.cfg["mode"])
         ft = tr("q_ft") if MODES[self.v.cfg["mode"]]["model"] == "htdemucs_ft" else ""
         self.desc.setText(tr("stems_d_" + grp) + "  ·  " + tr("q_d_" + qual, s=pm["shifts"], o=f"{pm['overlap']:g}", ft=ft))
+        self.rl_hint.setText(tr("rl_hint") if grp == "rl" else "")
+        self.rl_hint.setVisible(grp == "rl")
         has = self.path is not None
         cached = bool(has and cached_stems(self.path, self.v.cfg["mode"]))
         self.go.setEnabled(has)
@@ -2160,7 +2460,9 @@ class UploadView(QWidget, Tr):
         self.resplit.setVisible(cached)
         self.resplit.setText(tr("btn_resplit"))
         if has:
-            txt = tr("cache_found") if cached else tr("out_folder", path=out_dir_for(self.path, self.v.cfg["mode"]))
+            reuse = bool(not cached and rl_reuse_files(self.path, self.v.cfg["mode"]))
+            txt = (tr("cache_found") if cached else tr("rl_reuse") if reuse
+                   else tr("out_folder", path=out_dir_for(self.path, self.v.cfg["mode"])))
             self.note.setText(txt)
         else:
             self.note.setText("")
@@ -2171,7 +2473,8 @@ class UploadView(QWidget, Tr):
         mode = self.v.cfg["mode"]
         dev = self.v.device_kind()
         dur = getattr(self, "dur", None)
-        if self.path is not None and not cached and dev:
+        reuse = bool(self.path is not None and rl_reuse_files(self.path, mode))
+        if self.path is not None and not cached and not reuse and dev:
             if dur:
                 sec, exact = estimate_seconds(mode, dur, dev, self.v.cfg.get("speed", {}))
                 est = tr("est" if exact else "est_rough", t=fmt_eta(sec))
@@ -3036,6 +3339,22 @@ class SettingsPage(QScrollArea, Tr):
         self.dev = Select(v, [], v.cfg["device"], 300)
         self.dev.changed.connect(v.on_device)
         self._row(c3, "set_dev", self.dev)
+        rl_row = QHBoxLayout()
+        rl_lab = self.T(mk_label("", 10, COL_SUB), "set_rl")
+        rl_lab.setFixedWidth(240)
+        rl_row.addWidget(rl_lab)
+        self.rl_bar = Bar(v, default=0.5)
+        self.rl_bar.setFixedWidth(300)
+        self.rl_bar.set_value(float(v.cfg.get("rl_strict", 0.5)))
+        self.rl_bar.changed.connect(self._rl_changed)
+        self.rl_bar.released.connect(lambda *_: save_cfg(self.v.cfg))
+        rl_row.addWidget(self.rl_bar)
+        self.rl_val = mk_label(f"{int(round(float(v.cfg.get('rl_strict', 0.5)) * 100))}%", 10, COL_SUB)
+        rl_row.addWidget(self.rl_val)
+        rl_row.addStretch(1)
+        c3.addLayout(rl_row)
+        self.rl_note_lab = self.T(mk_label("", 9, COL_DIM, wrap=True), "set_rl_d")
+        c3.addWidget(self.rl_note_lab)
         self.gpu_lab = mk_label("", 9, COL_DIM)
         c3.addWidget(self.gpu_lab)
         self.log_lab = mk_label("", 9, COL_DIM, cls=ElidedLabel)
@@ -3093,6 +3412,10 @@ class SettingsPage(QScrollArea, Tr):
         g = self.v.gpu_name
         self.gpu_lab.setText(tr("gpu_check") if g is None else (tr("gpu_found", name=g) if g else tr("gpu_none")))
         self.log_lab.setText(tr("log_path", path=log_path()))
+
+    def _rl_changed(self, x):
+        self.v.cfg["rl_strict"] = round(float(x), 2)
+        self.rl_val.setText(f"{int(round(float(x) * 100))}%")
 
     def recolor(self):
         c = self.v.acc_l
@@ -3356,6 +3679,7 @@ class MainWindow(QWidget):
         self.split.show_progress()
         self.goto(0)
         self.worker = SplitWorker(self.engine, self.track_path, mode, device, force)
+        self.worker.rl_strict = float(self.cfg.get("rl_strict", 0.5))
         self.worker.progress.connect(self.on_progress)
         self.worker.info.connect(self.split.progress.set_info)
         self.worker.done.connect(self.on_done)
@@ -3428,6 +3752,8 @@ class MainWindow(QWidget):
         self.save_speed()
         QTimer.singleShot(280, lambda: self.goto(1))
         self.run_after_action()
+        if getattr(self.worker, "rl_mono", False):
+            QMessageBox.information(self, APP_NAME, tr("rl_mono_warn"))
 
     def on_failed(self, msg):
         self.busy = False
