@@ -17,6 +17,44 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w")
 
+
+# --- single instance: runs BEFORE the heavy imports so a second launch exits fast.
+#     Skipped in multiprocessing children (they must not show the message).
+_SINGLE_MUTEX = None
+if os.name == "nt" and __name__ == "__main__" and not any("--multiprocessing" in _a for _a in sys.argv):
+    _already = False
+    try:
+        import ctypes
+        _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        _k32.CreateMutexW.restype = ctypes.c_void_p
+        _k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        _SINGLE_MUTEX = _k32.CreateMutexW(None, 0, "Local\\PhSplitter.SingleInstance.v1")
+        _already = ctypes.get_last_error() == 183          # ERROR_ALREADY_EXISTS
+    except Exception:
+        _already = False
+    if _already:
+        try:
+            _u32 = ctypes.WinDLL("user32", use_last_error=True)
+            _u32.FindWindowW.restype = ctypes.c_void_p
+            _u32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+            _u32.IsIconic.argtypes = [ctypes.c_void_p]
+            _u32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            _u32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+            _u32.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+            _hwnd = _u32.FindWindowW("Qt6QWindowIcon", "PhSplitter")
+            if _hwnd:                                       # window is already up -> just bring it to front
+                if _u32.IsIconic(_hwnd):
+                    _u32.ShowWindow(_hwnd, 9)               # SW_RESTORE (only if minimized)
+                _u32.SetForegroundWindow(_hwnd)
+            else:                                           # first copy is still starting
+                _u32.MessageBoxW(None,
+                                 "PhSplitter уже запущен - окно ещё открывается, подождите немного.\n\n"
+                                 "PhSplitter is already running (the window is still opening).",
+                                 "PhSplitter", 0x40 | 0x10000)
+        except Exception:
+            pass
+        os._exit(0)
+
 import importlib.util
 import json
 import math
@@ -27,6 +65,9 @@ import subprocess
 import threading
 import time
 import traceback
+import urllib.request
+import urllib.error
+import tempfile
 from collections import deque
 from pathlib import Path
 
@@ -47,7 +88,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QAbstractButton, QScrollAr
                                QMessageBox, QColorDialog, QGraphicsDropShadowEffect, QSystemTrayIcon)
 
 APP_NAME = "PhSplitter"
-APP_VER = "1.3"
+APP_VER = "1.4"
 FONT = "Segoe UI"
 DEFAULT_ACCENT = "#8469b8"
 ACCENT_PRESETS = ["#8469b8", "#9a80c8", "#6f64b4", "#a2709f", "#6d86b8", "#5fa39a"]
@@ -226,6 +267,11 @@ STR = {
         "tip_play": "Play / Pause (Space)", "tip_stop": "Stop",
         "master": "Master",
         "set_title": "Settings",
+        "set_updates": "Updates", "btn_check_updates": "Check for updates",
+        "update_checking": "Checking for updates…", "update_current": "You are using the latest version ({version}).",
+        "update_available": "Version {version} is available (installed: {current}).",
+        "update_check_error": "Could not check for updates:\n{error}",
+        "update_not_exe": "Update checks are available in the packaged Windows app.",
         "set_ui": "Interface", "set_lang": "Language", "set_accent": "Accent colour",
         "set_grain": "Film texture",
         "set_audio": "Audio", "set_out": "Output device", "out_default": "System default",
@@ -329,6 +375,11 @@ STR = {
         "tip_play": "Пуск / Пауза (Пробел)", "tip_stop": "Стоп",
         "master": "Общая",
         "set_title": "Настройки",
+        "set_updates": "Обновления", "btn_check_updates": "Проверить обновления",
+        "update_checking": "Проверяем обновления…", "update_current": "Установлена последняя версия ({version}).",
+        "update_available": "Доступна версия {version} (установлена: {current}).",
+        "update_check_error": "Не удалось проверить обновления:\n{error}",
+        "update_not_exe": "Проверка обновлений доступна в собранной версии приложения для Windows.",
         "set_ui": "Интерфейс", "set_lang": "Язык", "set_accent": "Цвет акцента",
         "set_grain": "Плёночная фактура",
         "set_audio": "Звук", "set_out": "Устройство вывода", "out_default": "По умолчанию в системе",
@@ -1129,18 +1180,28 @@ def mk_label(text="", size=10, color=COL_TEXT, bold=False, wrap=False, mono=Fals
 # =============================================================================
 # audio engine
 # =============================================================================
-def list_output_devices() -> list[str]:
+_DEV_LOCK = threading.Lock()
+_DEV_CACHE = {"t": 0.0, "v": None}
+
+
+def list_output_devices(max_age: float = 15.0) -> list[str]:
+    """Device enumeration is slow on Windows and settings.refresh() calls it many times,
+    so the result is cached for `max_age` seconds (main() also warms it up in a thread)."""
     if sd is None:
         return []
-    try:
-        api = sd.query_devices(kind="output")["hostapi"]
+    with _DEV_LOCK:
+        if _DEV_CACHE["v"] is not None and time.monotonic() - _DEV_CACHE["t"] < max_age:
+            return list(_DEV_CACHE["v"])
         names = []
-        for d in sd.query_devices():
-            if d["max_output_channels"] > 0 and d["hostapi"] == api and d["name"] not in names:
-                names.append(d["name"])
-        return names
-    except Exception:
-        return []
+        try:
+            api = sd.query_devices(kind="output")["hostapi"]
+            for d in sd.query_devices():
+                if d["max_output_channels"] > 0 and d["hostapi"] == api and d["name"] not in names:
+                    names.append(d["name"])
+        except Exception:
+            names = []
+        _DEV_CACHE["t"], _DEV_CACHE["v"] = time.monotonic(), names
+        return list(names)
 
 
 def _resolve_device(name: str):
@@ -3361,6 +3422,25 @@ class SettingsPage(QScrollArea, Tr):
         c3.addWidget(self.log_lab)
         lay.addSpacing(12)
 
+        # --- updates
+        c_updates = self._section(lay, "set_updates")
+        self.update_status = mk_label("", 9, COL_SUB, wrap=True)
+        self.update_status.setWordWrap(True)
+        self.update_status.setMinimumHeight(18)
+        status_row = QHBoxLayout()
+        status_row.addSpacing(250)
+        status_row.addWidget(self.update_status, 1)
+        c_updates.addLayout(status_row)
+        self.update_btn = ActionButton(v, "", "check", filled=False)
+        self.T(self.update_btn, "btn_check_updates")
+        self.update_btn.clicked.connect(lambda: _start_update_check(self.v, manual=True))
+        update_row = QHBoxLayout()
+        update_row.addSpacing(250)
+        update_row.addWidget(self.update_btn)
+        update_row.addStretch(1)
+        c_updates.addLayout(update_row)
+        lay.addSpacing(12)
+
         # --- keys
         c4 = self._section(lay, "set_keys")
         self.key_labels = []
@@ -3523,7 +3603,7 @@ class MainWindow(QWidget):
         self.goto(0)
         self.probe = GpuProbe()
         self.probe.result.connect(self.on_gpu)
-        QTimer.singleShot(1500, self.probe.start)
+        QTimer.singleShot(3000, self.probe.start)
 
     # ---- theme
     def _set_accent(self, hx):
@@ -3883,6 +3963,487 @@ class MainWindow(QWidget):
         super().closeEvent(e)
 
 
+
+# =============================================================================
+# GitHub auto-updater (portable / one-file Windows build)
+# =============================================================================
+GITHUB_REPO = "phrq727/PhSplitter"
+GITHUB_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+UPDATE_ASSET_NAME = "PhSplitter.exe"
+
+
+class UpdateSignals(QObject):
+    finished = Signal(object)
+
+
+def _version_tuple(value: str):
+    '''Convert tags such as v1.4 or 1.4.1 into comparable numeric tuples.'''
+    nums = re.findall(r"\d+", str(value))
+    return tuple(int(x) for x in nums) if nums else (0,)
+
+
+def _check_github_update():
+    '''Runs in a background thread. Returns release metadata or None.'''
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return None
+    req = urllib.request.Request(
+        GITHUB_LATEST_API,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": f"{APP_NAME}-updater"},
+    )
+    with urllib.request.urlopen(req, timeout=8) as response:
+        release = json.loads(response.read().decode("utf-8"))
+    latest_tag = str(release.get("tag_name", "")).strip()
+    if not latest_tag or _version_tuple(latest_tag) <= _version_tuple(APP_VER):
+        return None
+    asset = next((a for a in release.get("assets", [])
+                  if a.get("name", "").lower() == UPDATE_ASSET_NAME.lower()), None)
+    if not asset or not asset.get("browser_download_url"):
+        return {"error": f"В релизе {latest_tag} не найден файл {UPDATE_ASSET_NAME}."}
+    return {
+        "version": latest_tag,
+        "url": asset["browser_download_url"],
+        "digest": asset.get("digest") or "",
+        "size": int(asset.get("size") or 0),
+        "notes": str(release.get("body") or ""),
+        "html_url": release.get("html_url", f"https://github.com/{GITHUB_REPO}/releases/latest"),
+    }
+
+
+import http.client
+from PySide6.QtWidgets import QDialog, QProgressBar, QPushButton
+
+
+class _UpdateCancelled(Exception):
+    pass
+
+
+def _can_write(folder: Path) -> bool:
+    try:
+        with tempfile.NamedTemporaryFile(dir=str(folder), prefix=".phs_", delete=True):
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def _download_update(info: dict, destination: Path, on_progress=None, cancel=None):
+    """Download with progress, resume after a network drop, MZ + SHA-256 check.
+    Data goes to '<name>.<version>.part' first and is renamed to `destination` when complete."""
+    import hashlib
+    ver = re.sub(r"[^0-9A-Za-z._-]", "_", str(info.get("version", "x")))
+    part = destination.with_name(f"{destination.stem}.{ver}.part")
+    for old in destination.parent.glob(f"{destination.stem}.*.part"):      # leftovers of other versions
+        if old != part:
+            try:
+                old.unlink()
+            except Exception:
+                pass
+    headers = {"User-Agent": f"{APP_NAME}-updater"}
+    total = int(info.get("size") or 0)
+    done = part.stat().st_size if part.exists() else 0
+    if total and done > total:
+        part.unlink()
+        done = 0
+    stalled, last = 0, None
+    while not (total and done >= total):
+        if cancel is not None and cancel.is_set():
+            raise _UpdateCancelled()
+        before = done
+        h = dict(headers)
+        if done:
+            h["Range"] = f"bytes={done}-"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(info["url"], headers=h), timeout=20) as r:
+                if done and getattr(r, "status", 200) != 206:              # server ignored Range -> start over
+                    done = 0
+                length = int(r.headers.get("Content-Length") or 0)
+                if not total and length:
+                    total = done + length
+                with part.open("ab" if done else "wb") as out:
+                    while True:
+                        if cancel is not None and cancel.is_set():
+                            raise _UpdateCancelled()
+                        chunk = r.read(256 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        done += len(chunk)
+                        if on_progress:
+                            on_progress(done, total)
+            if not total:                                                  # unknown size: stream ended = finished
+                break
+        except _UpdateCancelled:
+            raise
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
+            last = exc
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403, 404, 410):
+                raise
+        if done == before:
+            stalled += 1
+            if stalled > 4:
+                raise RuntimeError(f"Не удалось скачать файл: {last or 'соединение прервано'}")
+            for _ in range(stalled * 2):                                   # pause before the retry
+                if cancel is not None and cancel.is_set():
+                    raise _UpdateCancelled()
+                time.sleep(0.5)
+        else:
+            stalled = 0
+        done = part.stat().st_size if part.exists() else 0                 # the file on disk is the truth
+
+    if on_progress and total:
+        on_progress(total, total)
+    # A Windows executable must begin with the DOS MZ signature.
+    with part.open("rb") as f:
+        if f.read(2) != b"MZ":
+            part.unlink(missing_ok=True)
+            raise RuntimeError("GitHub вернул файл, который не похож на Windows EXE.")
+    expected = str(info.get("digest", ""))
+    if expected.startswith("sha256:"):
+        hasher = hashlib.sha256()
+        with part.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                if cancel is not None and cancel.is_set():
+                    raise _UpdateCancelled()
+                hasher.update(chunk)
+        if hasher.hexdigest().lower() != expected.split(":", 1)[1].lower():
+            part.unlink(missing_ok=True)
+            raise RuntimeError("SHA-256 скачанного файла не совпадает с опубликованным GitHub.")
+    os.replace(part, destination)
+
+
+def _launch_replacement(exe_path: Path, new_exe: Path):
+    """Hidden detached batch file:
+       * makes a backup (.old), then retries `move` until the old exe is really released
+         (a one-file exe has a parent process that outlives us - that was the 'file is in use' error);
+       * starts the new exe with a clean PyInstaller environment (otherwise it tries to reuse our
+         already deleted _MEI folder - that was 'Failed to load Python DLL');
+       * waits for the new build to confirm it works; if it dies, rolls back to the backup."""
+    pid = os.getpid()
+    tmp = Path(tempfile.gettempdir())
+    backup = exe_path.with_suffix(exe_path.suffix + ".old")
+    okfile = tmp / f"PhSplitter_update_ok_{pid}.flag"
+    bat = tmp / f"PhSplitter_update_{pid}.bat"
+
+    def q(p):                                   # path for a batch `set "X=..."` line
+        return str(p).replace("%", "%%")
+
+    script = f"""@echo off
+chcp 65001 >NUL
+setlocal EnableExtensions
+set "PYINSTALLER_RESET_ENVIRONMENT=1"
+set "_MEIPASS2="
+set "TARGET={q(exe_path)}"
+set "NEWFILE={q(new_exe)}"
+set "BACKUP={q(backup)}"
+set "OKFILE={q(okfile)}"
+set "EXENAME={q(exe_path.name)}"
+set /a TRIES=0
+
+copy /Y "%TARGET%" "%BACKUP%" >NUL 2>NUL
+if errorlevel 1 goto failed
+
+:swap
+set /a TRIES+=1
+move /Y "%NEWFILE%" "%TARGET%" >NUL 2>NUL
+if not exist "%NEWFILE%" goto placed
+if %TRIES% GEQ 90 goto failed
+ping -n 2 127.0.0.1 >NUL
+goto swap
+
+:placed
+ping -n 3 127.0.0.1 >NUL
+del /F /Q "%OKFILE%" >NUL 2>NUL
+set "PHSPLITTER_UPDATE_OK=%OKFILE%"
+start "" "%TARGET%"
+set "PHSPLITTER_UPDATE_OK="
+set /a WAIT=0
+
+:waitok
+if exist "%OKFILE%" goto success
+set /a WAIT+=1
+if %WAIT% GEQ 6 (
+    tasklist /FI "IMAGENAME eq %EXENAME%" /NH 2>NUL | find /I "%EXENAME%" >NUL
+    if errorlevel 1 goto rollback
+)
+if %WAIT% GEQ 120 goto end
+ping -n 2 127.0.0.1 >NUL
+goto waitok
+
+:success
+del /F /Q "%OKFILE%" >NUL 2>NUL
+del /F /Q "%BACKUP%" >NUL 2>NUL
+goto end
+
+:rollback
+set /a RB=0
+:rbloop
+set /a RB+=1
+copy /Y "%BACKUP%" "%TARGET%" >NUL 2>NUL
+if not errorlevel 1 goto rbdone
+if %RB% GEQ 15 goto end
+ping -n 2 127.0.0.1 >NUL
+goto rbloop
+:rbdone
+del /F /Q "%BACKUP%" >NUL 2>NUL
+start "" "%TARGET%"
+goto end
+
+:failed
+del /F /Q "%NEWFILE%" >NUL 2>NUL
+start "" "%TARGET%"
+
+:end
+(goto) 2>NUL & del /F /Q "%~f0" >NUL 2>NUL
+"""
+    bat.write_text(script, encoding="utf-8")        # utf-8 + chcp 65001: paths with unusual characters survive
+    env = os.environ.copy()
+    env.pop("_MEIPASS2", None)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    flags = 0x08000000 | 0x00000200                 # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(tmp), env=env, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=flags)
+
+
+class _DlSignals(QObject):
+    progress = Signal(object, object)
+    finished = Signal(str)                          # "" = ok, "cancel", otherwise an error text
+
+
+def _fmt_mb(n) -> str:
+    return f"{n / 1048576:.1f}"
+
+
+class UpdateProgressDialog(QDialog):
+    """Modal window with a progress bar: percent, MB, speed, ETA, Cancel."""
+
+    def __init__(self, parent, info: dict, new_exe: Path):
+        super().__init__(parent)
+        self.ok = False
+        self._info, self._new_exe = info, new_exe
+        self._cancel = threading.Event()
+        self._samples = deque(maxlen=40)
+        self._last_emit = 0.0
+        acc = parent.acc.name() if hasattr(parent, "acc") else DEFAULT_ACCENT
+        self.setWindowTitle(APP_NAME)
+        self.setModal(True)
+        self.setFixedSize(460, 170)
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        self.setStyleSheet(f"""
+            QDialog {{ background: {BG_MAIN.name()}; }}
+            QLabel {{ color: {COL_TEXT.name()}; background: transparent; }}
+            QProgressBar {{ background: #15131c; border: 1px solid #2c2838; border-radius: 4px; }}
+            QProgressBar::chunk {{ background: {acc}; border-radius: 3px; }}
+            QPushButton {{ color: {COL_TEXT.name()}; background: #15131c; border: 1px solid #3a3450;
+                           border-radius: 4px; padding: 6px 18px; }}
+            QPushButton:hover {{ border-color: {acc}; }}
+            QPushButton:disabled {{ color: {COL_DIM.name()}; }}
+        """)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 16)
+        lay.setSpacing(10)
+        self.title = QLabel(f"Скачивание обновления {info['version']}…")
+        self.title.setFont(QFont(FONT, 11))
+        self.detail = QLabel("Подключение…")
+        self.detail.setStyleSheet(f"color: {COL_SUB.name()}; background: transparent;")
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(12)
+        self.btn = QPushButton("Отмена")
+        self.btn.clicked.connect(self.reject)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.btn)
+        lay.addWidget(self.title)
+        lay.addWidget(self.bar)
+        lay.addWidget(self.detail)
+        lay.addStretch(1)
+        lay.addLayout(row)
+
+        self.sig = _DlSignals(self)
+        self.sig.progress.connect(self._on_progress)
+        self.sig.finished.connect(self._finished)
+        threading.Thread(target=self._work, daemon=True).start()
+
+    # --- worker thread
+    def _work(self):
+        try:
+            _download_update(self._info, self._new_exe, self._emit_progress, self._cancel)
+            self.sig.finished.emit("")
+        except _UpdateCancelled:
+            self.sig.finished.emit("cancel")
+        except Exception as exc:
+            self.sig.finished.emit(str(exc) or exc.__class__.__name__)
+
+    def _emit_progress(self, done, total):
+        now = time.monotonic()
+        if now - self._last_emit >= 0.1 or (total and done >= total):
+            self._last_emit = now
+            self.sig.progress.emit(done, total)
+
+    # --- UI thread
+    def _on_progress(self, done, total):
+        now = time.monotonic()
+        self._samples.append((now, done))
+        t0, d0 = self._samples[0]
+        speed = (done - d0) / (now - t0) if now - t0 > 0.5 else 0.0
+        ver = self._info["version"]
+        if total:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(done * 1000 / total))
+            if done >= total:
+                self.title.setText("Проверка файла…")
+                self.detail.setText("")
+                return
+            eta = ""
+            if speed > 1024:
+                m, s = divmod(int((total - done) / speed), 60)
+                eta = f" · осталось {m}:{s:02d}"
+            spd = f" · {_fmt_mb(speed)} МБ/с" if speed > 0 else ""
+            self.title.setText(f"Скачивание обновления {ver} - {done * 100 / total:.0f}%")
+            self.detail.setText(f"{_fmt_mb(done)} / {_fmt_mb(total)} МБ{spd}{eta}")
+        else:
+            self.bar.setRange(0, 0)                      # unknown size: busy animation
+            self.detail.setText(f"{_fmt_mb(done)} МБ" + (f" · {_fmt_mb(speed)} МБ/с" if speed > 0 else ""))
+
+    def _finished(self, err: str):
+        if err == "":
+            self.ok = True
+            self.accept()
+            return
+        if err == "cancel":
+            for p in self._new_exe.parent.glob(f"{self._new_exe.stem}.*.part"):
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
+        else:
+            QMessageBox.warning(self, APP_NAME,
+                                f"Не удалось скачать обновление:\n{err}\n\n"
+                                "Скачанная часть сохранена - при повторной попытке загрузка продолжится.")
+        QDialog.reject(self)
+
+    def reject(self):                                    # Cancel button / Esc / close
+        if not self._cancel.is_set():
+            self._cancel.set()
+            self.btn.setEnabled(False)
+            self.title.setText("Отмена…")
+
+
+def _begin_update(parent, info: dict):
+    exe_path = Path(sys.executable).resolve()
+    if not exe_path.is_file():
+        QMessageBox.warning(parent, APP_NAME, "Не удалось определить путь к EXE.")
+        return
+    if getattr(parent, "busy", False):
+        QMessageBox.information(parent, APP_NAME,
+                                "Сейчас идёт разделение трека. Дождитесь окончания и повторите обновление.")
+        return
+    if not _can_write(exe_path.parent):
+        QMessageBox.warning(parent, APP_NAME,
+                            f"Нет прав на запись в папку:\n{exe_path.parent}\n\n"
+                            "Переместите PhSplitter.exe в другую папку (например, на рабочий стол) "
+                            "или запустите программу от имени администратора.")
+        return
+    new_exe = exe_path.with_name(f"{exe_path.stem}.update.exe")
+    dlg = UpdateProgressDialog(parent, info, new_exe)
+    dlg.exec()
+    if not dlg.ok:
+        return
+    try:
+        _launch_replacement(exe_path, new_exe)
+    except Exception as exc:
+        try:
+            new_exe.unlink(missing_ok=True)
+        except Exception:
+            pass
+        QMessageBox.warning(parent, APP_NAME, f"Не удалось установить обновление:\n{exc}")
+        return
+    save_cfg(parent.cfg)
+    QApplication.quit()
+
+
+def _offer_update(parent, info, manual=False):
+    settings = getattr(parent, "settings", None)
+    button = getattr(settings, "update_btn", None)
+    status = getattr(settings, "update_status", None)
+    if button is not None:
+        button.setEnabled(True)
+        button.setText(tr("btn_check_updates"))
+
+    def show_status(message, color=COL_SUB):
+        if status is not None:
+            status.setText(message)
+            status.setStyleSheet(f"color: {color.name()}; background: transparent;")
+
+    if info is None:
+        if manual:
+            show_status(tr("update_current", version=APP_VER), COL_SUB)
+        return
+    if info.get("status") == "not_frozen":
+        if manual:
+            show_status(tr("update_not_exe"), COL_DIM)
+        return
+    if info.get("error"):
+        if manual:
+            show_status(tr("update_check_error", error=info["error"]), COL_MUTE)
+        return
+
+    show_status(tr("update_available", version=info["version"], current=APP_VER), parent.acc_l)
+    if not manual and parent.cfg.get("skip_version") == info["version"]:
+        return
+    box = QMessageBox(parent)
+    box.setWindowTitle(APP_NAME)
+    box.setIcon(QMessageBox.Question)
+    box.setText(f"Доступна новая версия PhSplitter: {info['version']} (установлена {APP_VER}).\n\n"
+                "Скачать и установить обновление сейчас?")
+    notes = (info.get("notes") or "").strip()
+    if notes:
+        box.setDetailedText(notes[:2000])               # "Show Details..." = what's new
+    b_yes = box.addButton("Обновить", QMessageBox.AcceptRole)
+    b_later = box.addButton("Позже", QMessageBox.RejectRole)
+    b_skip = box.addButton("Пропустить версию", QMessageBox.DestructiveRole)
+    box.setDefaultButton(b_yes)
+    box.setEscapeButton(b_later)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked is b_yes:
+        _begin_update(parent, info)
+    elif clicked is b_skip:
+        parent.cfg["skip_version"] = info["version"]
+        save_cfg(parent.cfg)
+
+
+def _start_update_check(parent, manual=False):
+    # Network requests must not freeze the interface during startup.
+    button = getattr(getattr(parent, "settings", None), "update_btn", None)
+    if manual and button is not None:
+        if not button.isEnabled():
+            return
+        button.setEnabled(False)
+        button.setText(tr("update_checking"))
+        status = getattr(getattr(parent, "settings", None), "update_status", None)
+        if status is not None:
+            status.setText(tr("update_checking"))
+            status.setStyleSheet(f"color: {COL_SUB.name()}; background: transparent;")
+
+    signals = UpdateSignals(parent)
+    parent._update_signals = signals
+    signals.finished.connect(lambda result: _offer_update(parent, result, manual=manual))
+
+    def run():
+        try:
+            result = _check_github_update()
+            if manual and not getattr(sys, "frozen", False):
+                result = {"status": "not_frozen"}
+        except Exception as exc:
+            result = {"error": str(exc)} if manual else None
+        signals.finished.emit(result)
+
+    parent._update_thread = threading.Thread(target=run, daemon=True)
+    parent._update_thread.start()
+
 def main():
     if os.name == "nt":
         try:
@@ -3898,9 +4459,25 @@ def main():
     if not ico.exists():
         ico = resource_path("assets/icon.png")
     app.setWindowIcon(QIcon(str(ico)))
+    threading.Thread(target=list_output_devices, daemon=True).start()     # warm up while the UI is built
     win = MainWindow()
     win.setWindowIcon(QIcon(str(ico)))
     win.show()
+    try:                                  # PyInstaller --splash (optional): hide the splash once the window is up
+        import pyi_splash
+        pyi_splash.close()
+    except Exception:
+        pass
+    os.environ.pop("PYINSTALLER_RESET_ENVIRONMENT", None)
+    _ok_flag = os.environ.pop("PHSPLITTER_UPDATE_OK", "")
+    if _ok_flag:                          # started by the updater: confirm that the new build really works
+        def _confirm_update_ok():
+            try:
+                Path(_ok_flag).write_text("ok")
+            except Exception:
+                pass
+        QTimer.singleShot(2500, _confirm_update_ok)
+    QTimer.singleShot(8000, lambda: _start_update_check(win))
     sys.exit(app.exec())
 
 
